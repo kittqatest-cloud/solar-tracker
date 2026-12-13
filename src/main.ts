@@ -1,0 +1,1073 @@
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
+import { AsteroidCloud } from "./asteroids";
+import {
+  CLASS_TEXT, moonGeocentric, PLANET_FACTS, SEARCH_ALIASES, spacecraftGeocentric, TELESCOPES,
+} from "./bodies";
+import { type Approach, loadData } from "./data";
+import { loadModel, ModelViewer, MODEL_FILES } from "./modelViewer";
+import {
+  AU_KM, dateFromJd, diameterFromH, distance, jdFromDate, K_GAUSS, LD_AU, orbitPath, periodDays,
+  type Vec3,
+} from "./orbit";
+import { PLANETS, planetElements, planetPosition } from "./planets";
+import { createMoon, createPlanet, createSky, createSun, type PlanetVisual, rockGeometry } from "./visuals";
+
+// ---------- helpers ----------
+
+const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
+const JD_MIN = jdFromDate(new Date("1900-01-01T00:00:00Z"));
+const JD_MAX = jdFromDate(new Date("2100-01-01T00:00:00Z"));
+const SUN_RADIUS = 695_700 / AU_KM;
+const MOON_RADIUS = 1737.4 / AU_KM;
+
+/** Ecliptic (x, y, z) to three.js (x, z, -y), so the ecliptic plane is horizontal. */
+function toV3(p: Vec3, v = new THREE.Vector3()): THREE.Vector3 {
+  return v.set(p[0], p[2], -p[1]);
+}
+
+function add(a: Vec3, b: Vec3): Vec3 {
+  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+}
+
+const nf = (digits: number) => new Intl.NumberFormat("ru-RU", { maximumFractionDigits: digits });
+const fmtKm = (km: number) => `${nf(0).format(km)} км`;
+
+function fmtDistance(au: number): string {
+  if (au < 0.001) return fmtKm(au * AU_KM);
+  if (au < 0.02) return `${fmtKm(au * AU_KM)} · ${nf(1).format(au / LD_AU)} LD`;
+  if (au < 0.3) return `${nf(2).format((au * AU_KM) / 1e6)} млн км · ${nf(0).format(au / LD_AU)} LD`;
+  return `${nf(3).format(au)} а. е. · ${nf(0).format((au * AU_KM) / 1e6)} млн км`;
+}
+
+function fmtSize(km: number): string {
+  return km < 1 ? `${nf(0).format(km * 1000)} м` : `${nf(1).format(km)} км`;
+}
+
+function sizeText(diameter: number | null, h: number | null, short = false): string {
+  if (diameter) return short ? fmtSize(diameter) : `${fmtSize(diameter)} (измерен)`;
+  if (h == null) return "неизвестен";
+  const [lo, hi] = diameterFromH(h);
+  return short ? `${fmtSize(lo)}–${fmtSize(hi)}` : `${fmtSize(lo)} – ${fmtSize(hi)} (оценка по яркости)`;
+}
+
+function fmtYears(y: number): string {
+  return `${y.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} года`;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+function fmtUtc(jd: number, seconds = true): string {
+  const d = dateFromJd(jd);
+  const s = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  return seconds ? `${s}:${pad(d.getUTCSeconds())}` : s;
+}
+
+function fmtLocal(jd: number): string {
+  return dateFromJd(jd).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+
+function spriteTexture(draw: (g: CanvasRenderingContext2D, s: number) => void, s = 64): THREE.Texture {
+  const c = document.createElement("canvas");
+  c.width = c.height = s;
+  draw(c.getContext("2d")!, s);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const discTex = spriteTexture((g, s) => {
+  g.strokeStyle = "#fff";
+  g.lineWidth = 4;
+  g.beginPath();
+  g.arc(s / 2, s / 2, s / 2 - 8, 0, Math.PI * 2);
+  g.stroke();
+  g.fillStyle = "#fff";
+  g.beginPath();
+  g.arc(s / 2, s / 2, 9, 0, Math.PI * 2);
+  g.fill();
+});
+const diamondTex = spriteTexture((g, s) => {
+  g.strokeStyle = "#fff";
+  g.lineWidth = 5;
+  g.beginPath();
+  g.moveTo(s / 2, 8); g.lineTo(s - 8, s / 2); g.lineTo(s / 2, s - 8); g.lineTo(8, s / 2);
+  g.closePath();
+  g.stroke();
+});
+const bracketTex = spriteTexture((g, s) => {
+  // selection: a thin ring
+  g.strokeStyle = "#fff";
+  g.lineWidth = 5;
+  g.beginPath();
+  g.arc(s / 2, s / 2, s / 2 - 6, 0, Math.PI * 2);
+  g.stroke();
+}, 128);
+const glowTex = spriteTexture((g, s) => {
+  const grad = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+  grad.addColorStop(0, "rgba(255,250,230,1)");
+  grad.addColorStop(0.12, "rgba(255,225,150,0.9)");
+  grad.addColorStop(0.35, "rgba(255,170,70,0.22)");
+  grad.addColorStop(1, "rgba(255,140,40,0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, s, s);
+}, 128);
+
+function marker(tex: THREE.Texture, color: number, size: number, additive = false): THREE.Sprite {
+  const m = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: tex, color, sizeAttenuation: false, depthWrite: false, depthTest: false, transparent: true,
+    blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+  }));
+  m.scale.setScalar(size);
+  m.renderOrder = 5;
+  return m;
+}
+
+// names drawn on the map are in English; menus and cards stay in Russian
+const MAP_NAMES: Record<string, string> = {
+  sun: "Sun", mercury: "Mercury", venus: "Venus", earth: "Earth", mars: "Mars", jupiter: "Jupiter",
+  saturn: "Saturn", uranus: "Uranus", neptune: "Neptune", moon: "Moon",
+  jwst: "James Webb", euclid: "Euclid", gaia: "Gaia", tess: "TESS", chandra: "Chandra",
+  hubble: "Hubble", spitzer: "Spitzer", kepler: "Kepler",
+};
+
+function label(text: string, cls = ""): CSS2DObject {
+  const div = document.createElement("div");
+  div.className = `label ${cls}`;
+  div.textContent = text;
+  return new CSS2DObject(div);
+}
+
+function orbitLine(points: Vec3[], color: number, opacity: number): THREE.Line {
+  const geom = new THREE.BufferGeometry().setFromPoints(points.map((p) => toV3(p)));
+  return new THREE.Line(geom, new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false }));
+}
+
+function eclipticGrid(): THREE.Group {
+  const g = new THREE.Group();
+  const mat = new THREE.LineBasicMaterial({ color: 0x8b9096, transparent: true, opacity: 0.14, depthWrite: false });
+  for (const r of [0.5, 1, 1.5, 2, 3, 4, 5, 10, 20, 30, 40]) {
+    const pts: THREE.Vector3[] = [];
+    for (let k = 0; k <= 256; k++) {
+      const a = (k / 256) * Math.PI * 2;
+      pts.push(new THREE.Vector3(r * Math.cos(a), 0, r * Math.sin(a)));
+    }
+    g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat));
+  }
+  for (let k = 0; k < 12; k++) {
+    const a = (k / 12) * Math.PI * 2;
+    g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0.3 * Math.cos(a), 0, 0.3 * Math.sin(a)), new THREE.Vector3(40 * Math.cos(a), 0, 40 * Math.sin(a)),
+    ]), mat));
+  }
+  const eq = label("♈ Vernal equinox", "craft");
+  eq.position.set(5.2, 0, 0);
+  g.add(eq);
+  return g;
+}
+
+// ---------- scene objects ----------
+
+type Selection =
+  | { kind: "sun" }
+  | { kind: "planet"; id: string }
+  | { kind: "moon" }
+  | { kind: "craft"; id: string }
+  | { kind: "asteroid"; k: number }
+  | { kind: "approach"; ap: Approach };
+
+interface Body {
+  sel: Selection;
+  name: string;
+  radius: number; // AU, 0 for spacecraft
+  group: THREE.Group;
+  marker: THREE.Sprite;
+  label: CSS2DObject;
+  nearEarth: boolean;
+}
+
+const sameSel = (a: Selection | null, b: Selection | null) => JSON.stringify(a) === JSON.stringify(b);
+
+async function main(): Promise<void> {
+  const data = await loadData();
+  const container = $("#scene");
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.1;
+  container.appendChild(renderer.domElement);
+  const labels = new CSS2DRenderer();
+  labels.setSize(window.innerWidth, window.innerHeight);
+  Object.assign(labels.domElement.style, { position: "absolute", top: "0", pointerEvents: "none" });
+  container.appendChild(labels.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1e-10, 1e4);
+  camera.position.set(0, 2.6, 3.0);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.minDistance = 1e-9;
+  controls.maxDistance = 150;
+  controls.zoomSpeed = 1.4;
+
+  const sky = createSky(data.stars);
+  scene.add(sky);
+  scene.add(new THREE.PointLight(0xfff6e8, 2.6, 0, 0)); // sunlight, no falloff
+  scene.add(new THREE.AmbientLight(0x8aa4c8, 0.06));
+
+  const grid = eclipticGrid();
+  grid.visible = false;
+  scene.add(grid);
+
+  const bodies: Body[] = [];
+  const planetVisuals = new Map<string, PlanetVisual>();
+
+  // Sun
+  const sun = createSun(SUN_RADIUS);
+  const sunGroup = new THREE.Group();
+  const sunGlow = marker(glowTex, 0xffffff, 0.09, true);
+  sunGroup.add(sun.mesh, sunGlow);
+  const sunLabel = label(MAP_NAMES.sun, "planet");
+  sunGroup.add(sunLabel);
+  scene.add(sunGroup);
+  bodies.push({ sel: { kind: "sun" }, name: "Солнце", radius: SUN_RADIUS, group: sunGroup, marker: sunGlow, label: sunLabel, nearEarth: false });
+
+  // Planets
+  const orbitGroup = new THREE.Group();
+  scene.add(orbitGroup);
+  const jdNow = jdFromDate(new Date());
+  for (const p of PLANETS) {
+    const group = new THREE.Group();
+    const radius = p.radiusKm / AU_KM;
+    const vis = createPlanet(p.id, radius);
+    planetVisuals.set(p.id, vis);
+    group.add(vis.body);
+    const m = marker(discTex, p.color, 0.022);
+    group.add(m);
+    const l = label(MAP_NAMES[p.id], "planet");
+    group.add(l);
+    scene.add(group);
+    orbitGroup.add(orbitLine(orbitPath(planetElements(p, jdNow), 360), p.color, p.id === "earth" ? 0.5 : 0.28));
+    bodies.push({ sel: { kind: "planet", id: p.id }, name: p.name, radius, group, marker: m, label: l, nearEarth: false });
+  }
+
+  // Moon
+  const moonGroup = new THREE.Group();
+  const moonMesh = createMoon(MOON_RADIUS);
+  const moonMarker = marker(discTex, 0xdddddd, 0.016);
+  const moonLabel = label(MAP_NAMES.moon, "planet");
+  moonGroup.add(moonMesh, moonMarker, moonLabel);
+  scene.add(moonGroup);
+  bodies.push({ sel: { kind: "moon" }, name: "Луна", radius: MOON_RADIUS, group: moonGroup, marker: moonMarker, label: moonLabel, nearEarth: true });
+  const moonOrbit = new THREE.Group();
+  {
+    const pts: Vec3[] = [];
+    for (let k = 0; k <= 180; k++) pts.push(moonGeocentric(jdNow + (k / 180) * 27.32));
+    moonOrbit.add(orbitLine(pts, 0x9fb3c8, 0.3));
+  }
+  scene.add(moonOrbit);
+
+  // Space telescopes; the 3D model is attached when the camera comes close
+  const craftModels = new Map<string, { holder: THREE.Group; size: number } | "loading">();
+  for (const sc of data.spacecraft) {
+    const group = new THREE.Group();
+    const active = TELESCOPES[sc.id]?.active ?? true;
+    const m = marker(diamondTex, active ? 0xc9ccd1 : 0x6b6f75, 0.014);
+    group.add(m);
+    const l = label(MAP_NAMES[sc.id] ?? sc.name, "craft");
+    group.add(l);
+    scene.add(group);
+    bodies.push({ sel: { kind: "craft", id: sc.id }, name: sc.name, radius: 0, group, marker: m, label: l, nearEarth: true });
+  }
+
+  function craftModel(id: string, group: THREE.Group): { holder: THREE.Group; size: number } | null {
+    const cached = craftModels.get(id);
+    if (cached === "loading") return null;
+    if (cached) return cached;
+    if (!MODEL_FILES[id]) return null;
+    craftModels.set(id, "loading");
+    loadModel(id).then((scn) => {
+      const model = scn.clone();
+      const box = new THREE.Box3().setFromObject(model);
+      model.position.sub(box.getCenter(new THREE.Vector3()));
+      const holder = new THREE.Group();
+      holder.add(model);
+      holder.visible = false;
+      group.add(holder);
+      craftModels.set(id, { holder, size: box.getSize(new THREE.Vector3()).length() });
+    }).catch((err: unknown) => console.error(`model ${id}:`, err));
+    return null;
+  }
+
+  // Asteroids
+  const cloud = new AsteroidCloud(data.elems, data.meta.stride, data.meta.refJd);
+  scene.add(cloud.points);
+
+  // Selection visuals
+  const selBracket = marker(bracketTex, 0xffffff, 0.034);
+  const selLabel = label("", "sel");
+  const selGroup = new THREE.Group();
+  selGroup.add(selBracket, selLabel);
+  selGroup.visible = false;
+  scene.add(selGroup);
+  let selOrbit: THREE.Object3D | null = null;
+  let selOrbitFollowsEarth = false;
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x9a8f84, roughness: 0.95, metalness: 0.02, vertexColors: true });
+  let rock: THREE.Mesh | null = null;
+
+  // ---------- state ----------
+
+  const state = {
+    jd: jdNow,
+    rate: 1 / 86400,
+    playing: true,
+    reverse: false,
+    selection: null as Selection | null,
+    follow: { kind: "sun" } as Selection | null,
+    flight: null as null | { t0: number; dur: number; fromTarget: THREE.Vector3; dir: THREE.Vector3; fromLen: number; toLen: number },
+    exaggerated: "",
+  };
+
+  const earthDef = PLANETS.find((p) => p.id === "earth")!;
+  const earthPos = (jd: number) => planetPosition(earthDef, jd);
+
+  function positionOf(sel: Selection, jd: number): Vec3 | null {
+    switch (sel.kind) {
+      case "sun": return [0, 0, 0];
+      case "planet": return planetPosition(PLANETS.find((p) => p.id === sel.id)!, jd);
+      case "moon": return add(earthPos(jd), moonGeocentric(jd));
+      case "craft": {
+        const sc = data.spacecraft.find((s) => s.id === sel.id)!;
+        const g = spacecraftGeocentric(sc, jd);
+        return g ? add(earthPos(jd), g) : null;
+      }
+      case "asteroid": return cloud.position(sel.k, jd);
+      case "approach": return null;
+    }
+  }
+
+  function asteroidRadiusAu(k: number): number {
+    const d = data.info.diameter[k];
+    if (d) return d / 2 / AU_KM;
+    const [lo, hi] = diameterFromH(cloud.h(k));
+    return Math.sqrt(lo * hi) / 2 / AU_KM;
+  }
+
+  // ---------- camera flights ----------
+
+  function viewDistance(sel: Selection): number {
+    switch (sel.kind) {
+      case "sun": return SUN_RADIUS * 9;
+      case "planet": {
+        const p = PLANETS.find((x) => x.id === sel.id)!;
+        return (p.radiusKm / AU_KM) * (p.id === "saturn" ? 9 : 5.5);
+      }
+      case "moon": return MOON_RADIUS * 6;
+      case "craft": {
+        const g = spacecraftGeocentric(data.spacecraft.find((s) => s.id === sel.id)!, state.jd);
+        const d = g ? Math.hypot(...g) : 0.01;
+        return Math.max(1.5e-5, d * 0.08);
+      }
+      case "asteroid": return 0.0004;
+      case "approach": return 0.06;
+    }
+  }
+
+  function flyTo(sel: Selection, dist = viewDistance(sel)): void {
+    state.follow = sel.kind === "approach" ? { kind: "planet", id: "earth" } : sel;
+    const offset = camera.position.clone().sub(controls.target);
+    state.flight = {
+      t0: performance.now(), dur: 1800,
+      fromTarget: controls.target.clone(),
+      dir: offset.clone().normalize(),
+      fromLen: offset.length(),
+      toLen: dist,
+    };
+  }
+
+  // ---------- selection & card ----------
+
+  const card = $("#card");
+  const cardBody = $("#card-body");
+  const viewer = new ModelViewer();
+  let cardTimer = 0;
+
+  function select(sel: Selection | null): void {
+    state.selection = sel;
+    viewer.dispose();
+    if (selOrbit) {
+      scene.remove(selOrbit);
+      selOrbit = null;
+    }
+    if (rock) {
+      scene.remove(rock);
+      rock.geometry.dispose();
+      rock = null;
+    }
+    selOrbitFollowsEarth = false;
+    if (!sel) {
+      card.hidden = true;
+      selGroup.visible = false;
+      return;
+    }
+    if (sel.kind === "asteroid") {
+      selOrbit = orbitLine(orbitPath(cloud.elements(sel.k), 512), cloud.isPha(sel.k) ? 0xef5b5b : 0xd6d8db, 0.6);
+      scene.add(selOrbit);
+      rock = new THREE.Mesh(rockGeometry(sel.k), rockMat);
+      rock.visible = false;
+      scene.add(rock);
+    } else if (sel.kind === "craft") {
+      const sc = data.spacecraft.find((s) => s.id === sel.id)!;
+      const span = sc.id === "hubble" ? 0.07 : sc.id === "chandra" ? 3 : sc.id === "tess" ? 14 : 90;
+      const pts = sc.samples.filter((s) => Math.abs(s[0] - state.jd) <= span).map((s) => [s[1], s[2], s[3]] as Vec3);
+      if (pts.length > 1) {
+        selOrbit = orbitLine(pts, 0xaeb2b8, 0.5);
+        selOrbitFollowsEarth = true;
+        scene.add(selOrbit);
+      }
+    }
+    card.hidden = false;
+    renderCard();
+    if (sel.kind === "craft" && MODEL_FILES[sel.id]) showPreview(sel.id);
+  }
+
+  function nameOf(sel: Selection): string {
+    switch (sel.kind) {
+      case "asteroid": return data.info.name[sel.k];
+      case "approach": return sel.ap.name;
+      default: return bodies.find((b) => sameSel(b.sel, sel))?.name ?? "";
+    }
+  }
+
+  const row = (name: string, value: string) => `<tr><td>${name}</td><td>${value}</td></tr>`;
+
+  function shortDistance(sel: Selection): string {
+    const p = positionOf(sel, state.jd);
+    if (!p) return "нет данных";
+    const au = sel.kind === "planet" && sel.id === "earth" ? Math.hypot(...p) : distance(p, earthPos(state.jd));
+    if (au < 0.001) return `${nf(0).format(au * AU_KM)} км`;
+    if (au < 0.3) return `${nf(1).format((au * AU_KM) / 1e6)} млн км`;
+    return `${nf(2).format(au)} а. е.`;
+  }
+
+  function liveRows(sel: Selection, withEarth = true): string {
+    const p = positionOf(sel, state.jd);
+    if (!p) return row("Положение", "нет данных на эту дату");
+    const e = earthPos(state.jd);
+    let out = "";
+    if (withEarth && !(sel.kind === "planet" && sel.id === "earth")) out += row("От Земли", fmtDistance(distance(p, e)));
+    if (sel.kind !== "sun") out += row("От Солнца", fmtDistance(Math.hypot(...p)));
+    if (sel.kind === "asteroid") {
+      const el = cloud.elements(sel.k);
+      const r = Math.hypot(...p);
+      const v = (Math.sqrt(K_GAUSS * K_GAUSS * (2 / r - 1 / el.a)) * AU_KM) / 86400;
+      out += row("Скорость вокруг Солнца", `${nf(1).format(v)} км/с`);
+    }
+    return out;
+  }
+
+  const tile = (name: string, value: string, id = "", cls = "") =>
+    `<div class="tile ${cls}"><span>${name}</span><b${id ? ` id="${id}"` : ""}>${value}</b></div>`;
+  const flyButton = `<button data-act="fly">Подлететь</button>`;
+
+  function renderCard(): void {
+    const sel = state.selection;
+    if (!sel) return;
+    let html = "";
+    if (sel.kind === "asteroid") {
+      const k = sel.k;
+      const el = cloud.elements(k);
+      const pdes = data.info.pdes[k];
+      const cls = CLASS_TEXT[data.info.cls[k]];
+      const moid = data.info.moid[k];
+      const sentry = data.info.sentry[pdes];
+      const years = periodDays(el.a) / 365.25;
+      const ap = data.approaches.find((a) => a.des === pdes);
+      html += `<div class="kind">Околоземный астероид${cls ? ` · ${cls.name}` : ""}</div>`;
+      html += `<h2>${escapeHtml(data.info.name[k])}</h2>`;
+      if (cls) html += `<div class="sub">${cls.text[0].toUpperCase()}${cls.text.slice(1)}.</div>`;
+      html += `<div class="tiles">${tile("От Земли", shortDistance(sel), "tile-earth")}${tile("Размер", sizeText(data.info.diameter[k], cloud.h(k), true))}${tile("Год на нём", fmtYears(years).replace(" года", " г."))}</div>`;
+      if (ap) html += `<div class="note important">Пролетит мимо Земли ${fmtLocal(ap.jd)}: ${fmtKm(ap.dist * AU_KM)}, это ${nf(1).format(ap.dist / LD_AU)} расстояния до Луны. Скорость ${nf(1).format(ap.vRel)} км/с.</div>`;
+      if (cloud.isPha(k)) html += `<div class="note danger">Потенциально опасный: крупнее ~140 м, и его орбита проходит ближе 7,5 млн км от орбиты Земли. Это не значит, что он упадёт.</div>`;
+      if (sentry) {
+        const odds = sentry.ip > 0 ? `1 из ${nf(0).format(1 / sentry.ip)}` : "—";
+        html += `<div class="note danger">В списке риска NASA Sentry: вероятность удара ${odds} (${escapeHtml(sentry.range)}).</div>`;
+      }
+      html += "<table>";
+      html += `<tbody id="live">${liveRows(sel, false)}</tbody>`;
+      html += row("Ближе всего к Солнцу", `${nf(3).format(el.a * (1 - el.e))} а. е.`);
+      html += row("Дальше всего от Солнца", `${nf(3).format(el.a * (1 + el.e))} а. е.`);
+      html += row("Большая полуось", `${nf(4).format(el.a)} а. е.`);
+      html += row("Эксцентриситет", nf(4).format(el.e));
+      html += row("Наклон орбиты", `${nf(2).format((el.i * 180) / Math.PI)}°`);
+      html += row("Абсолютная величина H", nf(2).format(cloud.h(k)));
+      if (moid != null) html += row("Мин. расстояние орбит (MOID)", fmtDistance(moid));
+      if (sentry) {
+        html += row("Шкала Турина", `${sentry.ts} из 10`);
+        html += row("Шкала Палермо", nf(2).format(sentry.ps));
+      }
+      html += "</table>";
+      html += `<div class="actions">${flyButton}`;
+      html += `<a href="https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=${encodeURIComponent(pdes)}" target="_blank" rel="noopener">Страница в NASA JPL</a></div>`;
+    } else if (sel.kind === "approach") {
+      const ap = sel.ap;
+      html += `<div class="kind">Сближение с Землёй</div><h2>${escapeHtml(ap.name)}</h2>`;
+      html += `<div class="tiles">${tile("Расстояние", `${nf(1).format(ap.dist / LD_AU)} LD`, "", ap.dist < LD_AU ? "important" : "")}${tile("Размер", sizeText(ap.diameter, ap.h, true))}${tile("Скорость", `${nf(1).format(ap.vRel)} км/с`)}</div>`;
+      html += `<table>${row("Когда", fmtLocal(ap.jd))}${row("Расстояние", fmtDistance(ap.dist))}</table>`;
+      html += `<p class="secondary small">Орбиты этого объекта ещё нет в каталоге MPC: вероятно, его открыли только что.</p>`;
+    } else if (sel.kind === "craft") {
+      const t = TELESCOPES[sel.id];
+      html += `<div class="kind">Космический телескоп${t ? ` · ${escapeHtml(t.agency)}` : ""}${t && !t.active ? " · выключен" : ""}</div>`;
+      html += `<h2>${escapeHtml(nameOf(sel))}</h2>`;
+      if (MODEL_FILES[sel.id]) html += `<div class="model-box" id="model-box" role="button" tabindex="0" aria-label="Открыть 3D-модель на весь экран"><div class="expand">Увеличить</div></div>`;
+      html += `<div class="tiles">${tile("От Земли", shortDistance(sel), "tile-earth")}${tile("Запуск", t ? t.launch.slice(-4) : "—")}${tile("Статус", t?.active ? "Работает" : "Выключен")}</div>`;
+      if (t) html += `<p>${escapeHtml(t.what)}</p>`;
+      html += "<table>";
+      html += `<tbody id="live">${liveRows(sel, false)}</tbody>`;
+      if (t) {
+        html += row("Дата запуска", t.launch);
+        html += row("Орбита", t.orbit);
+      }
+      html += row("Положения", "NASA JPL Horizons");
+      html += `</table><div class="actions">${flyButton}</div>`;
+    } else {
+      const name = nameOf(sel);
+      const fact = sel.kind === "planet" ? PLANET_FACTS[sel.id]
+        : sel.kind === "moon" ? "Единственный естественный спутник Земли. Всегда повёрнута к нам одной стороной."
+          : "Звезда в центре системы. В ней 99,86 % всей массы Солнечной системы.";
+      const kind = sel.kind === "planet" ? "Планета" : sel.kind === "moon" ? "Спутник Земли" : "Звезда";
+      html += `<div class="kind">${kind}</div><h2>${escapeHtml(name)}</h2>`;
+      const diam = sel.kind === "planet" ? PLANETS.find((x) => x.id === sel.id)!.radiusKm * 2 : sel.kind === "moon" ? 3474.8 : 1_391_400;
+      const year = sel.kind === "planet" ? fmtYears(periodDays(PLANETS.find((x) => x.id === sel.id)!.el[0]) / 365.25).replace(" года", " г.") : sel.kind === "moon" ? "27,3 сут" : "—";
+      const isEarth = sel.kind === "planet" && sel.id === "earth";
+      html += `<div class="tiles">${tile(isEarth ? "От Солнца" : "От Земли", shortDistance(sel), "tile-earth")}${tile("Диаметр", fmtKm(diam))}${tile(sel.kind === "moon" ? "Оборот" : "Год", year)}</div>`;
+      html += `<p>${escapeHtml(fact)}</p><table><tbody id="live">${liveRows(sel, false)}</tbody>`;
+      if (sel.kind === "planet") html += row("Большая полуось", `${nf(3).format(PLANETS.find((x) => x.id === sel.id)!.el[0])} а. е.`);
+      html += `</table><div class="actions">${flyButton}</div>`;
+    }
+    cardBody.innerHTML = html;
+  }
+
+  // small preview in the card; a click opens the model full screen
+  const overlayViewer = new ModelViewer();
+  function showPreview(id: string): void {
+    const box = document.getElementById("model-box");
+    if (!box) return;
+    const hint = box.querySelector(".expand");
+    void viewer.show(box, id, false).then(() => {
+      if (hint && !box.contains(hint)) box.appendChild(hint);
+    });
+  }
+  function openModelOverlay(): void {
+    const sel = state.selection;
+    if (sel?.kind !== "craft") return;
+    viewer.dispose();
+    $("#mo-title").textContent = nameOf(sel);
+    $("#model-overlay").hidden = false;
+    void overlayViewer.show($("#mo-stage"), sel.id, true);
+  }
+  function closeModelOverlay(): void {
+    overlayViewer.dispose();
+    $("#mo-stage").innerHTML = "";
+    $("#model-overlay").hidden = true;
+    const sel = state.selection;
+    if (sel?.kind === "craft") showPreview(sel.id);
+  }
+  $("#mo-close").addEventListener("click", closeModelOverlay);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("#model-overlay").hidden) closeModelOverlay();
+  });
+  cardBody.addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && (e.target as HTMLElement).id === "model-box") {
+      e.preventDefault();
+      openModelOverlay();
+    }
+  });
+
+  cardBody.addEventListener("click", (ev) => {
+    if ((ev.target as HTMLElement).closest("#model-box")) {
+      openModelOverlay();
+      return;
+    }
+    const btn = (ev.target as HTMLElement).closest("[data-act]") as HTMLElement | null;
+    if (btn?.dataset.act === "fly" && state.selection) flyTo(state.selection);
+  });
+  $("#card-close").addEventListener("click", () => select(null));
+
+  // ---------- picking ----------
+
+  let down: { x: number; y: number; t: number } | null = null;
+  renderer.domElement.addEventListener("pointerdown", (e) => {
+    down = { x: e.clientX, y: e.clientY, t: performance.now() };
+  });
+  renderer.domElement.addEventListener("pointerup", (e) => {
+    if (!down) return;
+    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+    const quick = performance.now() - down.t < 500;
+    down = null;
+    if (moved > 6 || !quick) return;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const nx = (e.clientX / w) * 2 - 1;
+    const ny = -(e.clientY / h) * 2 + 1;
+    const touch = e.pointerType === "touch" ? 1.8 : 1;
+    let best: Body | null = null;
+    let bestD = 16 * touch;
+    const v = new THREE.Vector3();
+    for (const b of bodies) {
+      if (!b.group.visible) continue;
+      v.copy(b.group.position).project(camera);
+      if (v.z > 1) continue;
+      const rPx = screenRadius(b.radius, b.group.position);
+      const d = Math.hypot(((v.x - nx) * w) / 2, ((v.y - ny) * h) / 2) - rPx;
+      if (d < bestD) {
+        bestD = d;
+        best = b;
+      }
+    }
+    if (best) {
+      select(best.sel);
+      return;
+    }
+    const k = cloud.pick(state.jd, camera, nx, ny, w, h, 12 * touch);
+    select(k >= 0 ? { kind: "asteroid", k } : null);
+  });
+
+  function screenRadius(radius: number, pos: THREE.Vector3): number {
+    if (radius <= 0) return 0;
+    const d = camera.position.distanceTo(pos);
+    return (radius / d) * (window.innerHeight / 2) / Math.tan((camera.fov * Math.PI) / 360);
+  }
+
+  // ---------- panel UI ----------
+
+  const classOn: Record<string, boolean> = { APO: true, AMO: true, ATE: true, IEO: true };
+  const phaBox = $<HTMLInputElement>("#chk-pha");
+  function updateFilter(): void {
+    cloud.setFilter(classOn, phaBox.checked);
+    $("#stats").textContent = `Показано ${nf(0).format(cloud.visibleCount())} из ${nf(0).format(cloud.count)} астероидов`;
+  }
+  document.querySelectorAll<HTMLInputElement>("input[data-cls]").forEach((box) => {
+    box.addEventListener("change", () => {
+      classOn[box.dataset.cls!] = box.checked;
+      updateFilter();
+    });
+  });
+  phaBox.addEventListener("change", updateFilter);
+  $<HTMLInputElement>("#chk-orbits").addEventListener("change", (e) => {
+    orbitGroup.visible = (e.target as HTMLInputElement).checked;
+  });
+  $<HTMLInputElement>("#chk-grid").addEventListener("change", (e) => {
+    grid.visible = (e.target as HTMLInputElement).checked;
+  });
+  $<HTMLInputElement>("#chk-sky").addEventListener("change", (e) => {
+    sky.visible = (e.target as HTMLInputElement).checked;
+  });
+  $<HTMLInputElement>("#rng-size").addEventListener("input", (e) => {
+    cloud.material.uniforms.uSizeScale.value = Number((e.target as HTMLInputElement).value);
+  });
+  updateFilter();
+
+  let phaCount = 0;
+  for (let k = 0; k < cloud.count; k++) if (cloud.isPha(k)) phaCount++;
+  $("#st-neo").textContent = `Околоземных астероидов: ${nf(0).format(cloud.count)}`;
+  $("#st-pha").textContent = `Потенциально опасных: ${nf(0).format(phaCount)} · в списке риска Sentry: ${nf(0).format(Object.keys(data.info.sentry).length)}`;
+  $("#st-upd").textContent = `Загружено: ${fmtUtc(jdFromDate(new Date(data.meta.updated)), false)} UTC`;
+  function updateDataAge(): void {
+    const hours = (Date.now() - new Date(data.meta.updated).getTime()) / 3.6e6;
+    const ago = hours < 1 ? "меньше часа назад" : hours < 48 ? `${Math.floor(hours)} ч назад` : `${Math.floor(hours / 24)} сут назад`;
+    const el = $("#data-age");
+    el.classList.toggle("stale", hours > 48);
+    el.innerHTML = `Каталог обновлён <b>${new Date(data.meta.updated).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })}</b> · ${ago}`
+      + (hours > 48 ? "<br>Данные устарели: запусти <b>npm run data</b>" : "");
+  }
+  updateDataAge();
+  setInterval(updateDataAge, 60_000);
+
+  function closeMobilePanel(): void {
+    if (window.innerWidth <= 800) {
+      $("#panel").classList.remove("open");
+      $("#panel-toggle").textContent = "Меню";
+    }
+  }
+
+  document.querySelectorAll<HTMLButtonElement>("[data-goto]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const id = b.dataset.goto!;
+      closeMobilePanel();
+      if (id === "overview") {
+        select(null);
+        flyTo({ kind: "sun" }, 4.2);
+        return;
+      }
+      const sel: Selection = id === "sun" ? { kind: "sun" } : id === "moon" ? { kind: "moon" } : { kind: "planet", id };
+      select(sel);
+      flyTo(sel);
+    });
+  });
+
+  // search
+  const searchBox = $<HTMLInputElement>("#search");
+  const results = $("#search-results");
+  const lowerNames = data.info.name.map((n) => n.toLowerCase());
+  searchBox.addEventListener("input", () => {
+    const q = searchBox.value.trim().toLowerCase();
+    results.innerHTML = "";
+    if (q.length < 2) return;
+    const hits: number[] = [];
+    const alias = SEARCH_ALIASES[q];
+    if (alias) {
+      const k = data.info.pdes.indexOf(alias);
+      if (k >= 0) hits.push(k);
+    }
+    for (let k = 0; k < lowerNames.length && hits.length < 8; k++) {
+      if (!hits.includes(k) && lowerNames[k].includes(q)) hits.push(k);
+    }
+    for (const k of hits) {
+      const b = document.createElement("button");
+      b.textContent = data.info.name[k];
+      b.addEventListener("click", () => {
+        select({ kind: "asteroid", k });
+        flyTo({ kind: "asteroid", k });
+        results.innerHTML = "";
+        searchBox.value = "";
+        closeMobilePanel();
+      });
+      results.appendChild(b);
+    }
+    if (!hits.length) results.innerHTML = '<div class="muted small">Ничего не найдено</div>';
+  });
+
+  // close approaches
+  const apList = $("#approaches");
+  const pdesIndex = new Map(data.info.pdes.map((p, k) => [p, k]));
+  for (const ap of data.approaches) {
+    const li = document.createElement("li");
+    const ld = ap.dist / LD_AU;
+    li.className = ld < 1 ? "inside" : "";
+    li.innerHTML = `<div class="ap-main"><div class="ap-name">${escapeHtml(ap.name)}</div>
+      <div class="ap-sub">${fmtLocal(ap.jd)} · ${sizeText(ap.diameter, ap.h, true)} · ${nf(1).format(ap.vRel)} км/с</div></div>
+      <div class="ap-ld"><b>${nf(1).format(ld)}</b><span>LD</span></div>`;
+    li.title = `${fmtDistance(ap.dist)}${ld < 1 ? " — ближе, чем Луна" : ""}`;
+    li.addEventListener("click", () => {
+      state.jd = ap.jd - 0.5;
+      setSpeed(1 / 24);
+      const k = pdesIndex.get(ap.des);
+      select(k !== undefined ? { kind: "asteroid", k } : { kind: "approach", ap });
+      flyTo({ kind: "approach", ap }, Math.max(0.008, ap.dist * 4));
+      closeMobilePanel();
+    });
+    apList.appendChild(li);
+  }
+  if (!data.approaches.length) apList.innerHTML = '<li class="muted">Нет данных</li>';
+
+  // telescopes
+  const tList = $("#telescopes");
+  for (const sc of data.spacecraft) {
+    const li = document.createElement("li");
+    const t = TELESCOPES[sc.id];
+    li.innerHTML = `<div>${escapeHtml(sc.name)}${t && !t.active ? '<span class="t-off">выключен</span>' : ""}</div>
+      <div class="t-sub">${t ? escapeHtml(t.orbit) : ""}</div>`;
+    li.addEventListener("click", () => {
+      const sel: Selection = { kind: "craft", id: sc.id };
+      select(sel);
+      flyTo(sel);
+      closeMobilePanel();
+    });
+    tList.appendChild(li);
+  }
+
+  $("#credits").innerHTML = `Орбиты: MPC · физ. данные: NASA JPL SBDB · сближения и риск: NASA CNEOS · телескопы: JPL Horizons ·
+    текстуры и 3D-модели: NASA (Blue Marble, LRO, NASA 3D Resources, SVS Tycho). Меркурий, Уран, Солнце и кольца Сатурна нарисованы программно.
+    Ориентация осей планет: IAU WGCCRE. Положения считаются в реальном времени по орбитам; вдали от сегодняшней даты точность снижается.`;
+  $("#panel-toggle").addEventListener("click", () => {
+    const open = $("#panel").classList.toggle("open");
+    $("#panel-toggle").textContent = open ? "Скрыть меню" : "Меню";
+  });
+
+  // ---------- time controls ----------
+
+  const speedSel = $<HTMLSelectElement>("#sel-speed");
+  const playBtn = $("#btn-play");
+  const revBtn = $("#btn-reverse");
+  function setSpeed(rate: number): void {
+    state.rate = rate;
+    state.playing = true;
+    const opt = [...speedSel.options].reduce((a, b) => (Math.abs(Number(b.value) - rate) < Math.abs(Number(a.value) - rate) ? b : a));
+    speedSel.value = opt.value;
+    updateTimeUi();
+  }
+  function updateTimeUi(): void {
+    playBtn.innerHTML = state.playing
+      ? '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M4 3h3v10H4zM9 3h3v10H9z" fill="currentColor"/></svg>'
+      : '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>';
+    revBtn.classList.toggle("active", state.reverse);
+    const opt = speedSel.selectedOptions[0]?.textContent ?? "";
+    $("#rate-label").textContent = state.playing ? `${state.reverse ? "Назад во времени: " : ""}${opt.toLowerCase()}` : "Пауза";
+  }
+  speedSel.addEventListener("change", () => setSpeed(Number(speedSel.value)));
+  playBtn.addEventListener("click", () => {
+    state.playing = !state.playing;
+    updateTimeUi();
+  });
+  revBtn.addEventListener("click", () => {
+    state.reverse = !state.reverse;
+    updateTimeUi();
+  });
+  $("#btn-now").addEventListener("click", () => {
+    state.jd = jdFromDate(new Date());
+    state.reverse = false;
+    setSpeed(1 / 86400);
+  });
+  $<HTMLInputElement>("#inp-date").addEventListener("change", (e) => {
+    const v = (e.target as HTMLInputElement).value;
+    if (v) state.jd = Math.min(JD_MAX, Math.max(JD_MIN, jdFromDate(new Date(`${v}T12:00:00Z`))));
+  });
+  updateTimeUi();
+
+  window.addEventListener("resize", () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    labels.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // ---------- HUD: scale bar & readout ----------
+
+  const NICE_KM = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1e3, 2e3, 5e3, 1e4, 2e4, 5e4, 1e5, 2e5, 5e5, 1e6, 2e6, 5e6, 1e7, 2e7, 5e7];
+  const NICE_AU = [0.5, 1, 2, 5, 10, 20, 50];
+  function updateHud(): void {
+    const dist = camera.position.distanceTo(controls.target);
+    const auPerPx = (2 * dist * Math.tan((camera.fov * Math.PI) / 360)) / window.innerHeight;
+    const target = 140 * auPerPx;
+    let au: number;
+    let text: string;
+    if (target * AU_KM < 0.6e8) {
+      const km = NICE_KM.reduce((a, b) => (b <= target * AU_KM ? b : a), NICE_KM[0]);
+      au = km / AU_KM;
+      text = km >= 1e6 ? `${nf(0).format(km / 1e6)} млн км` : `${nf(0).format(km)} км`;
+    } else {
+      const v = NICE_AU.reduce((a, b) => (b <= target ? b : a), NICE_AU[0]);
+      au = v;
+      text = `${nf(1).format(v)} а. е.`;
+    }
+    $("#scalebar-line").style.width = `${Math.round(au / auPerPx)}px`;
+    $("#scalebar-text").textContent = text;
+    const tgt = state.follow ? nameOf(state.follow) : "—";
+    $("#readout").innerHTML = `Камера в <b>${fmtDistance(dist)}</b> от объекта «${escapeHtml(tgt)}»`
+      + (state.exaggerated ? ` · <span class="important">${state.exaggerated}</span>` : "");
+  }
+
+  // ---------- keep the followed object in the free part of the screen ----------
+
+  // Panels cover parts of the canvas; shift the projection so the screen centre of the
+  // scene lands in the middle of what is still visible (eased, so opening a card glides).
+  const viewShift = { x: 0, y: 0 };
+  function updateViewShift(): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const mobile = w <= 800;
+    let left = 0, right = w, top = 0, bottom = h;
+    const panelBody = $("#panel-body");
+    if (!mobile) left = $("#panel").getBoundingClientRect().right;
+    else {
+      top = $("#clock").getBoundingClientRect().bottom;
+      if ($("#panel").classList.contains("open")) bottom = Math.min(bottom, panelBody.getBoundingClientRect().top);
+    }
+    if (!card.hidden) {
+      const r = card.getBoundingClientRect();
+      if (mobile) bottom = Math.min(bottom, r.top);
+      else right = r.left;
+    }
+    const tx = w / 2 - (left + right) / 2;
+    const ty = h / 2 - (top + bottom) / 2;
+    viewShift.x += (tx - viewShift.x) * 0.15;
+    viewShift.y += (ty - viewShift.y) * 0.15;
+    if (Math.abs(viewShift.x) < 0.5 && Math.abs(viewShift.y) < 0.5 && tx === 0 && ty === 0) camera.clearViewOffset();
+    else camera.setViewOffset(w, h, Math.round(viewShift.x), Math.round(viewShift.y), w, h);
+  }
+
+  // ---------- frame loop ----------
+
+  const tmpV = new THREE.Vector3();
+  const tmpV2 = new THREE.Vector3();
+  const earthScreen = new THREE.Vector3();
+  const sunDir = new THREE.Vector3();
+  let last = performance.now();
+  let hudTimer = 0;
+
+  function frame(now: number): void {
+    const dt = Math.min(0.25, (now - last) / 1000);
+    last = now;
+    if (state.playing) {
+      state.jd += state.rate * dt * (state.reverse ? -1 : 1);
+      if (state.jd < JD_MIN || state.jd > JD_MAX) {
+        state.jd = Math.min(JD_MAX, Math.max(JD_MIN, state.jd));
+        state.playing = false;
+        updateTimeUi();
+      }
+    }
+    const jd = state.jd;
+    cloud.setTime(jd);
+    sun.update(jd, now / 1000);
+
+    // bodies
+    const e = earthPos(jd);
+    for (const b of bodies) {
+      const p = positionOf(b.sel, jd);
+      b.group.visible = p !== null;
+      if (!p) continue;
+      toV3(p, b.group.position);
+      if (b.sel.kind === "planet") {
+        sunDir.copy(b.group.position).negate().normalize();
+        planetVisuals.get(b.sel.id)!.update(jd, sunDir, now / 1000);
+      }
+    }
+    // Moon: near side faces Earth, pole roughly to ecliptic north
+    {
+      const toEarth = toV3(e, tmpV).sub(moonGroup.position).normalize();
+      const up = new THREE.Vector3(0, 1, 0);
+      const z = new THREE.Vector3().crossVectors(toEarth, up).normalize();
+      const y = new THREE.Vector3().crossVectors(z, toEarth);
+      moonMesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(toEarth, y, z));
+    }
+    toV3(e, moonOrbit.position);
+    if (selOrbit && selOrbitFollowsEarth) toV3(e, selOrbit.position);
+
+    // camera flight / follow
+    if (state.follow) {
+      const p = positionOf(state.follow, jd);
+      if (p) {
+        const target = toV3(p, tmpV2);
+        if (state.flight) {
+          const f = state.flight;
+          const t = Math.min(1, (now - f.t0) / f.dur);
+          const ease = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+          controls.target.lerpVectors(f.fromTarget, target, ease);
+          const len = Math.exp(Math.log(f.fromLen) + (Math.log(f.toLen) - Math.log(f.fromLen)) * ease);
+          camera.position.copy(controls.target).addScaledVector(f.dir, len);
+          if (t >= 1) state.flight = null;
+        } else {
+          const delta = tmpV.copy(target).sub(controls.target);
+          controls.target.add(delta);
+          camera.position.add(delta);
+        }
+      }
+    }
+    controls.update();
+    updateViewShift();
+    sky.position.copy(camera.position);
+
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    toV3(e, earthScreen).project(camera);
+    const earthR = screenRadius(earthDef.radiusKm / AU_KM, toV3(e, tmpV));
+    state.exaggerated = "";
+    let modelShown = false;
+
+    for (const b of bodies) {
+      if (!b.group.visible) continue;
+      // markers make far bodies findable; hide them once the real sphere is big enough to see
+      const rPx = screenRadius(b.radius, b.group.position);
+      let show = b.radius === 0 || rPx < 5;
+      b.label.visible = true;
+      if (b.nearEarth && earthR < 4) {
+        tmpV.copy(b.group.position).project(camera);
+        const px = Math.hypot(((tmpV.x - earthScreen.x) * w) / 2, ((tmpV.y - earthScreen.y) * h) / 2);
+        if (px < 14) {
+          show = false;
+          b.label.visible = false;
+        }
+      }
+      b.marker.visible = show;
+      if (b === bodies[0]) b.marker.visible = true; // Sun glow always
+    }
+
+    // spacecraft 3D models: shown when the camera is close, enlarged so they can be seen
+    for (const b of bodies) {
+      if (b.sel.kind !== "craft" || !b.group.visible) continue;
+      const d = camera.position.distanceTo(b.group.position);
+      // only the telescope the camera follows gets its (enlarged) model, so it never hides Earth
+      const near = d < 0.003 && sameSel(state.follow, b.sel);
+      const mdl = near ? craftModel(b.sel.id, b.group) : (craftModels.get(b.sel.id) ?? null);
+      if (mdl && mdl !== "loading") {
+        mdl.holder.visible = near;
+        if (near) {
+          const realSize = 20 / AU_KM; // ~20 m
+          const shown = Math.max(realSize, d * 0.45);
+          mdl.holder.scale.setScalar(shown / mdl.size);
+          if (shown > realSize * 2 && sameSel(state.follow, b.sel)) {
+            state.exaggerated = `модель увеличена в ${nf(0).format(shown / realSize)} раз, иначе её не видно`;
+          }
+          b.marker.visible = false;
+          b.label.visible = false;
+          modelShown = true;
+        }
+      }
+    }
+
+    // selected asteroid as a 3D rock
+    const sel = state.selection;
+    if (rock && sel?.kind === "asteroid") {
+      const p = positionOf(sel, jd)!;
+      toV3(p, rock.position);
+      const d = camera.position.distanceTo(rock.position);
+      // the enlarged rock only when the camera follows this asteroid, so it never covers Earth
+      rock.visible = d < 0.02 && sameSel(state.follow, sel);
+      const real = asteroidRadiusAu(sel.k);
+      const shown = Math.max(real, d * 0.12);
+      rock.scale.setScalar(shown);
+      // spin with a typical 6 h period; fall back to wall-clock time when time runs fast
+      const spinT = state.rate > 0.01 ? now / 1000 / 86400 * 4000 : jd;
+      rock.rotation.set(0.4, (spinT * Math.PI * 2) / 0.25, 0.2);
+      if (rock.visible && shown > real * 1.5) state.exaggerated = `астероид увеличен в ${nf(0).format(shown / real)} раз, форма условная`;
+    }
+
+    // selection bracket
+    const sp = sel ? positionOf(sel, jd) : null;
+    selGroup.visible = sp !== null;
+    if (sel && sp) {
+      toV3(sp, selGroup.position);
+      selLabel.element.textContent = nameOf(sel);
+      const b = bodies.find((x) => sameSel(x.sel, sel));
+      const rPx = b ? screenRadius(b.radius, b.group.position) : 0;
+      selBracket.visible = rPx < 40 && !(rock?.visible) && !modelShown;
+      selLabel.visible = selBracket.visible;
+    }
+
+    const now_ = dateFromJd(jd);
+    $("#utc-time").textContent = `${pad(now_.getUTCHours())}:${pad(now_.getUTCMinutes())}:${pad(now_.getUTCSeconds())}`;
+    if (now - hudTimer > 200) {
+      hudTimer = now;
+      $("#utc-date").textContent = `${dateFromJd(jd).toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })} · UTC`;
+      $("#local").textContent = `У тебя ${dateFromJd(jd).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`;
+      updateHud();
+      if (sel && now - cardTimer > 250) {
+        cardTimer = now;
+        const live = document.getElementById("live");
+        if (live) live.innerHTML = liveRows(sel, false);
+        const tileEarth = document.getElementById("tile-earth");
+        if (tileEarth) tileEarth.textContent = shortDistance(sel);
+      }
+    }
+
+    renderer.render(scene, camera);
+    labels.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+
+  $("#loading").remove();
+  requestAnimationFrame(frame);
+}
+
+main().catch((err: unknown) => {
+  $("#loading").classList.add("error");
+  $("#loading-text").textContent = `Не удалось загрузить данные: ${err instanceof Error ? err.message : String(err)}. Запусти "npm run data".`;
+  console.error(err);
+});

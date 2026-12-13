@@ -1,0 +1,285 @@
+"""Download near-Earth object data and pack it for the web app.
+
+Orbits come from the Minor Planet Center (NEA.txt, MPCORB format): MPC keeps
+every orbit at one recent standard epoch, so two-body propagation from it stays
+close to the truth. JPL SBDB adds physical data (diameter, albedo), the PHA flag
+and the Earth MOID. CNEOS adds close approaches and the Sentry risk list.
+
+Outputs (in ../public/data):
+  neo.bin         Float32 records, 8 values per object:
+                  a [AU], e, i, node, peri, M at ref epoch (angles in rad), H, flags
+                  flags = class code (0 APO, 1 AMO, 2 ATE, 3 IEO) + 8 if PHA
+  neo_info.json   names, designations and extra fields, same order as neo.bin
+  approaches.json close approaches to Earth within 0.05 AU for the next 60 days
+  meta.json       reference epoch, counts, timestamp
+
+Run:  python data/fetch_data.py
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import struct
+import sys
+import time
+import urllib.parse
+import urllib.request
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+try:  # use the OS certificate store when available (corporate proxies)
+    import truststore
+
+    truststore.inject_into_ssl()
+except ImportError:
+    pass
+
+K_GAUSS = 0.01720209895  # rad/day, a in AU
+OUT_DIR = Path(__file__).resolve().parent.parent / "public" / "data"
+MPC_NEA = "https://minorplanetcenter.net/iau/MPCORB/NEA.txt"
+SBDB_QUERY = "https://ssd-api.jpl.nasa.gov/sbdb_query.api"
+CAD = "https://ssd-api.jpl.nasa.gov/cad.api"
+SENTRY = "https://ssd-api.jpl.nasa.gov/sentry.api"
+CLASS_CODES = {"APO": 0, "AMO": 1, "ATE": 2, "IEO": 3}
+PACKED_DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUV"
+
+
+def http_get(url: str, params: dict | None = None) -> bytes:
+    full = url + ("?" + urllib.parse.urlencode(params) if params else "")
+    req = urllib.request.Request(full, headers={"User-Agent": "solar-tracker/0.1"})
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                return resp.read()
+        except Exception as exc:  # noqa: BLE001
+            if attempt == 2:
+                raise
+            print(f"  retry after error: {exc}", file=sys.stderr)
+            time.sleep(3)
+    raise RuntimeError("unreachable")
+
+
+def get_json(url: str, params: dict | None = None) -> dict:
+    return json.loads(http_get(url, params))
+
+
+def num(value) -> float | None:
+    if value is None or str(value).strip() == "":
+        return None
+    return float(value)
+
+
+def unpack_epoch(packed: str) -> float:
+    """MPC packed date (e.g. K2669 = 2026-06-09) to JD at 0h TT."""
+    century = {"I": 1800, "J": 1900, "K": 2000}[packed[0]]
+    year = century + int(packed[1:3])
+    month = PACKED_DIGITS.index(packed[3])
+    day = PACKED_DIGITS.index(packed[4])
+    return date(year, month, day).toordinal() + 1_721_424.5
+
+
+def classify(a: float, e: float) -> str:
+    q, big_q = a * (1 - e), a * (1 + e)
+    if a < 1.0:
+        return "IEO" if big_q < 0.983 else "ATE"
+    return "APO" if q < 1.017 else "AMO"
+
+
+def designation(readable: str) -> str:
+    """'(433) Eros' -> '433'; '2026 XS' -> '2026 XS' (SBDB pdes form)."""
+    readable = readable.strip()
+    if readable.startswith("("):
+        return readable[1:readable.index(")")]
+    return readable
+
+
+def fetch_sbdb_info() -> dict[str, dict]:
+    print("Fetching NEO physical data from JPL SBDB...")
+    data = get_json(SBDB_QUERY, {
+        "fields": "pdes,full_name,diameter,albedo,pha,moid,class",
+        "sb-group": "neo", "sb-kind": "a",
+    })
+    idx = {f: n for n, f in enumerate(data["fields"])}
+    out = {}
+    for row in data["data"]:
+        out[row[idx["pdes"]]] = {
+            "name": row[idx["full_name"]].strip(),
+            "diameter": num(row[idx["diameter"]]),
+            "albedo": num(row[idx["albedo"]]),
+            "pha": row[idx["pha"]] == "Y",
+            "moid": num(row[idx["moid"]]),
+            "cls": row[idx["class"]],
+        }
+    print(f"  {len(out)} objects")
+    return out
+
+
+def fetch_neos(ref_jd: float, sbdb: dict[str, dict]) -> tuple[bytes, dict, int]:
+    print("Fetching NEO orbits from MPC...")
+    text = http_get(MPC_NEA).decode("ascii", errors="replace")
+    records = bytearray()
+    info = {"name": [], "pdes": [], "diameter": [], "albedo": [], "moid": [], "cls": []}
+    skipped = 0
+    for line in text.splitlines():
+        if len(line) < 194:
+            continue
+        try:
+            h = num(line[8:13])
+            epoch = unpack_epoch(line[20:25])
+            ma, peri, node, inc = (float(line[s:s + 9]) for s in (26, 37, 48, 59))
+            e = float(line[70:79])
+            a = float(line[92:103])
+        except ValueError:
+            skipped += 1
+            continue
+        if a <= 0 or e >= 1:
+            skipped += 1
+            continue
+        pdes = designation(line[166:194])
+        extra = sbdb.get(pdes, {})
+        cls = extra.get("cls") if extra.get("cls") in CLASS_CODES else classify(a, e)
+        n = K_GAUSS / a ** 1.5
+        m_ref = (math.radians(ma) + n * (ref_jd - epoch)) % (2 * math.pi)
+        flags = CLASS_CODES[cls] + (8 if extra.get("pha") else 0)
+        records += struct.pack(
+            "<8f", a, e, math.radians(inc), math.radians(node), math.radians(peri), m_ref,
+            h if h is not None else 22.0, flags,
+        )
+        info["name"].append(extra.get("name") or line[166:194].strip())
+        info["pdes"].append(pdes)
+        info["diameter"].append(extra.get("diameter"))
+        info["albedo"].append(extra.get("albedo"))
+        info["moid"].append(extra.get("moid"))
+        info["cls"].append(cls)
+    count = len(info["pdes"])
+    matched = sum(1 for p in info["pdes"] if p in sbdb)
+    print(f"  {count} objects packed ({matched} matched in SBDB), {skipped} skipped")
+    return bytes(records), info, count
+
+
+def fetch_approaches() -> list[dict]:
+    print("Fetching close approaches from CNEOS...")
+    data = get_json(CAD, {
+        "date-min": "now", "date-max": "+60", "dist-max": "0.05",
+        "fullname": "true", "diameter": "true", "sort": "date",
+    })
+    idx = {f: n for n, f in enumerate(data["fields"])}
+    out = []
+    for row in data.get("data", []):
+        out.append({
+            "des": row[idx["des"]],
+            "name": row[idx["fullname"]].strip(),
+            "jd": float(row[idx["jd"]]),
+            "date": row[idx["cd"]],
+            "dist": float(row[idx["dist"]]),
+            "vRel": float(row[idx["v_rel"]]),
+            "h": num(row[idx["h"]]),
+            "diameter": num(row[idx["diameter"]]),
+        })
+    print(f"  {len(out)} approaches in the next 60 days")
+    return out
+
+
+def fetch_sentry() -> dict[str, dict]:
+    print("Fetching Sentry impact-risk list...")
+    data = get_json(SENTRY)
+    out = {}
+    for row in data.get("data", []):
+        out[row["des"]] = {
+            "ip": float(row["ip"]),
+            "ps": float(row["ps_cum"]),
+            "ts": int(row["ts_max"]) if row.get("ts_max") not in (None, "") else 0,
+            "range": row.get("range", ""),
+        }
+    print(f"  {len(out)} objects on the risk list")
+    return out
+
+
+HORIZONS = "https://ssd.jpl.nasa.gov/api/horizons.api"
+# Horizons id, display name (Russian UI), sampling step
+SPACECRAFT = [
+    ("-170", "jwst", "Джеймс Уэбб (JWST)", "6h"),
+    ("-680", "euclid", "Евклид (Euclid)", "6h"),
+    ("-139479", "gaia", "Гайя (Gaia)", "6h"),
+    ("-95", "tess", "TESS", "1h"),
+    ("-151", "chandra", "Чандра (Chandra)", "1h"),
+    ("-48", "hubble", "Хаббл (Hubble)", "2m"),
+    ("-79", "spitzer", "Спитцер (Spitzer)", "1d"),
+    ("-227", "kepler", "Кеплер (Kepler)", "1d"),
+]
+SPACECRAFT_DAYS = {"2m": (-1, 4)}  # LEO: short window, dense samples
+
+
+def horizons_vectors(command: str, start: str, stop: str, step: str) -> list[list[float]] | str:
+    """Geocentric ecliptic J2000 positions (AU). Returns rows [jd, x, y, z] or an error text."""
+    text = get_json(HORIZONS, {
+        "format": "json", "COMMAND": f"'{command}'", "EPHEM_TYPE": "VECTORS",
+        "CENTER": "'500@399'", "START_TIME": f"'{start}'", "STOP_TIME": f"'{stop}'",
+        "STEP_SIZE": f"'{step}'", "REF_PLANE": "ECLIPTIC", "REF_SYSTEM": "J2000",
+        "VEC_TABLE": "1", "OUT_UNITS": "AU-D", "CSV_FORMAT": "YES",
+    })["result"]
+    if "$$SOE" not in text:
+        return text
+    rows = []
+    for line in text.split("$$SOE")[1].split("$$EOE")[0].strip().splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        rows.append([float(parts[0]), float(parts[2]), float(parts[3]), float(parts[4])])
+    return rows
+
+
+def fetch_spacecraft(now: datetime) -> list[dict]:
+    import re
+    from datetime import timedelta
+
+    print("Fetching space telescope positions from Horizons...")
+    fmt = "%Y-%m-%d %H:%M"
+    out = []
+    for hid, key, name, step in SPACECRAFT:
+        before, after = SPACECRAFT_DAYS.get(step, (-30, 120))
+        start, stop = now + timedelta(days=before), now + timedelta(days=after)
+        rows = horizons_vectors(hid, start.strftime(fmt), stop.strftime(fmt), step)
+        if isinstance(rows, str):  # ephemeris ends earlier: retry up to its end
+            m = re.search(r"after A\.D\. (\d{4}-[A-Z]{3}-\d{2} \d{2}:\d{2})", rows)
+            if m:
+                end = datetime.strptime(m.group(1).title(), "%Y-%b-%d %H:%M") - timedelta(hours=1)
+                rows = horizons_vectors(hid, start.strftime(fmt), end.strftime(fmt), step)
+        if isinstance(rows, str):
+            print(f"  {key}: no data ({rows.strip().splitlines()[-1][:100]})")
+            continue
+        out.append({"id": key, "name": name, "horizonsId": hid, "samples": [
+            [round(r[0], 6), *(round(v, 9) for v in r[1:])] for r in rows
+        ]})
+        print(f"  {key}: {len(rows)} samples")
+    return out
+
+
+def main() -> None:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc)
+    jd_now = now.timestamp() / 86400.0 + 2440587.5
+    ref_jd = math.floor(jd_now - 0.5) + 0.5  # last midnight UTC
+
+    sbdb = fetch_sbdb_info()
+    records, info, count = fetch_neos(ref_jd, sbdb)
+    approaches = fetch_approaches()
+    sentry = fetch_sentry()
+    info["sentry"] = {des: sentry[des] for des in info["pdes"] if des in sentry}
+    spacecraft = fetch_spacecraft(now)
+    (OUT_DIR / "spacecraft.json").write_text(json.dumps(spacecraft, separators=(",", ":")), encoding="utf-8")
+
+    (OUT_DIR / "neo.bin").write_bytes(records)
+    (OUT_DIR / "neo_info.json").write_text(json.dumps(info, separators=(",", ":")), encoding="utf-8")
+    (OUT_DIR / "approaches.json").write_text(json.dumps(approaches, indent=1), encoding="utf-8")
+    (OUT_DIR / "meta.json").write_text(json.dumps({
+        "refJd": ref_jd,
+        "count": count,
+        "stride": 8,
+        "updated": now.isoformat(timespec="seconds"),
+        "source": "MPC NEA orbits, JPL SBDB, CNEOS CAD, CNEOS Sentry",
+    }, indent=1), encoding="utf-8")
+    print(f"Done: {OUT_DIR}")
+
+
+if __name__ == "__main__":
+    main()

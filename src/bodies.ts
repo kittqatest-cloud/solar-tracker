@@ -1,0 +1,128 @@
+// Moon and spacecraft positions, plus the descriptive texts shown in the UI.
+import { DEG, type Elements, positionAt, type Vec3 } from "./orbit";
+import type { SpacecraftData } from "./data";
+
+/** Geocentric ecliptic position of the Moon (AU), mean-element model, ~1-2 deg accuracy. */
+export function moonGeocentric(jd: number, out: Vec3 = [0, 0, 0]): Vec3 {
+  const d = jd - 2_451_545.0;
+  const meanAnomaly = 134.963 + 13.064993 * d;
+  const node = 125.045 - 0.0529538 * d;
+  const longPerigee = 83.353 + 0.111404 * d;
+  const el: Elements = {
+    a: 384_400 / 149_597_870.7,
+    e: 0.0549,
+    i: 5.145 * DEG,
+    node: node * DEG,
+    peri: (longPerigee - node) * DEG,
+    m0: meanAnomaly * DEG,
+    epoch: jd,
+  };
+  return positionAt(el, jd, out);
+}
+
+/** Linear interpolation in the Horizons samples; null outside the covered time range. */
+export function spacecraftGeocentric(sc: SpacecraftData, jd: number, out: Vec3 = [0, 0, 0]): Vec3 | null {
+  const s = sc.samples;
+  if (s.length === 0 || jd < s[0][0] || jd > s[s.length - 1][0]) return null;
+  let lo = 0;
+  let hi = s.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (s[mid][0] <= jd) lo = mid;
+    else hi = mid;
+  }
+  const t = s[hi][0] === s[lo][0] ? 0 : (jd - s[lo][0]) / (s[hi][0] - s[lo][0]);
+  for (let k = 0; k < 3; k++) out[k] = s[lo][k + 1] + (s[hi][k + 1] - s[lo][k + 1]) * t;
+  return out;
+}
+
+export interface TelescopeInfo {
+  agency: string;
+  launch: string;
+  orbit: string;
+  what: string;
+  active: boolean;
+}
+
+export const TELESCOPES: Record<string, TelescopeInfo> = {
+  jwst: {
+    agency: "NASA, ESA, CSA", launch: "25.12.2021",
+    orbit: "Гало-орбита вокруг точки Лагранжа L2, ~1,5 млн км от Земли",
+    what: "Самый большой космический телескоп: зеркало 6,5 м, смотрит в инфракрасном свете на первые галактики и атмосферы экзопланет.",
+    active: true,
+  },
+  euclid: {
+    agency: "ESA", launch: "01.07.2023",
+    orbit: "Гало-орбита вокруг точки L2",
+    what: "Составляет 3D-карту миллиардов галактик, чтобы понять тёмную материю и тёмную энергию.",
+    active: true,
+  },
+  gaia: {
+    agency: "ESA", launch: "19.12.2013",
+    orbit: "Работала у точки L2; в 2025 году выключена и уведена на орбиту вокруг Солнца",
+    what: "Измерила положения и движения почти двух миллиардов звёзд — самая точная карта Галактики.",
+    active: false,
+  },
+  tess: {
+    agency: "NASA", launch: "18.04.2018",
+    orbit: "Вытянутая орбита вокруг Земли в резонансе с Луной, виток ~13,7 суток",
+    what: "Ищет планеты у соседних звёзд по крошечным затмениям.",
+    active: true,
+  },
+  chandra: {
+    agency: "NASA", launch: "23.07.1999",
+    orbit: "Вытянутая орбита вокруг Земли, до ~134 000 км, виток ~64 часа",
+    what: "Рентгеновский телескоп: видит чёрные дыры, остатки сверхновых и горячий газ скоплений галактик.",
+    active: true,
+  },
+  hubble: {
+    agency: "NASA, ESA", launch: "24.04.1990",
+    orbit: "Низкая орбита, ~500 км над Землёй, виток ~95 минут",
+    what: "Легендарный телескоп с зеркалом 2,4 м; работает больше 35 лет.",
+    active: true,
+  },
+  spitzer: {
+    agency: "NASA", launch: "25.08.2003",
+    orbit: "Вокруг Солнца, медленно отстаёт от Земли",
+    what: "Инфракрасный телескоп; выключен 30.01.2020, но продолжает лететь по своей орбите.",
+    active: false,
+  },
+  kepler: {
+    agency: "NASA", launch: "07.03.2009",
+    orbit: "Вокруг Солнца, следом за Землёй",
+    what: "Нашёл больше 2600 подтверждённых экзопланет; выключен 30.10.2018.",
+    active: false,
+  },
+};
+
+export const PLANET_FACTS: Record<string, string> = {
+  mercury: "Ближайшая к Солнцу планета. Год там длится 88 земных суток.",
+  venus: "Самая горячая планета: около +465 °C из-за плотной атмосферы.",
+  earth: "Наш дом. Приблизь камеру — увидишь Луну и космические телескопы.",
+  mars: "Красная планета. Там сейчас работают марсоходы.",
+  jupiter: "Самая большая планета. Её притяжение формирует пояс астероидов.",
+  saturn: "Планета с самыми яркими кольцами.",
+  uranus: "Вращается, «лёжа на боку».",
+  neptune: "Самая далёкая планета; ветры там до 2000 км/ч.",
+};
+
+export const CLASS_TEXT: Record<string, { name: string; text: string }> = {
+  APO: { name: "Аполлон", text: "пересекает орбиту Земли, большая часть орбиты снаружи" },
+  AMO: { name: "Амур", text: "подходит к орбите Земли снаружи, но не пересекает её" },
+  ATE: { name: "Атон", text: "пересекает орбиту Земли, большая часть орбиты внутри" },
+  IEO: { name: "Атира", text: "вся орбита внутри орбиты Земли" },
+};
+
+/** Russian names for well-known asteroids, used by the search box. */
+export const SEARCH_ALIASES: Record<string, string> = {
+  "апофис": "99942",
+  "бенну": "101955",
+  "эрос": "433",
+  "дидим": "65803",
+  "диморф": "65803",
+  "рюгу": "162173",
+  "итокава": "25143",
+  "тоутатис": "4179",
+  "фаэтон": "3200",
+  "ганимед": "1036",
+};

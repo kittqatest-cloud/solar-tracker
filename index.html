@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0d0f12" />
+    <title>Астероиды рядом с Землёй</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="scene"></div>
+
+    <aside id="panel">
+      <div id="clock" class="card">
+        <div class="clock-row">
+          <div id="utc-time" class="num big">--:--:--</div>
+          <div class="clock-meta">
+            <div id="utc-date">—</div>
+            <div id="local" class="secondary">—</div>
+          </div>
+        </div>
+        <div class="transport">
+          <button id="btn-reverse" class="icon" title="Назад во времени" aria-label="Назад во времени">
+            <svg viewBox="0 0 16 16" width="16" height="16"><path d="M8 3 2 8l6 5V3Zm6 0L8 8l6 5V3Z" fill="currentColor"/></svg>
+          </button>
+          <button id="btn-play" class="icon" title="Пауза / пуск" aria-label="Пауза или пуск">
+            <svg viewBox="0 0 16 16" width="16" height="16"><path d="M4 3h3v10H4zM9 3h3v10H9z" fill="currentColor"/></svg>
+          </button>
+          <select id="sel-speed" title="Скорость времени">
+            <option value="0.0000115740740741">Как в жизни</option>
+            <option value="0.0416666666667">1 час за секунду</option>
+            <option value="1">1 день за секунду</option>
+            <option value="7">1 неделя за секунду</option>
+            <option value="30.4375">1 месяц за секунду</option>
+            <option value="365.25">1 год за секунду</option>
+          </select>
+          <button id="btn-now" title="Вернуться в настоящее">Сейчас</button>
+        </div>
+        <div class="transport-sub">
+          <span id="rate-label" class="secondary">Как в жизни</span>
+          <label class="date-jump secondary">Перейти к дате <input id="inp-date" type="date" /></label>
+        </div>
+      </div>
+
+      <button id="panel-toggle" class="only-mobile">Меню</button>
+
+      <div id="panel-body" class="card">
+        <div id="data-age" class="secondary small"></div>
+
+        <section>
+          <input id="search" type="search" placeholder="Найти астероид: Апофис, Bennu, 433" autocomplete="off" />
+          <div id="search-results"></div>
+        </section>
+
+        <section>
+          <h3>Ближайшие сближения</h3>
+          <p class="secondary small">Объекты, которые пройдут ближе 19 расстояний до Луны за 60 дней. Нажми — время перемотается к пролёту.</p>
+          <ol id="approaches"></ol>
+        </section>
+
+        <details>
+          <summary>Что показывать</summary>
+          <div id="stats" class="secondary small"></div>
+          <label><input type="checkbox" data-cls="APO" checked /><span class="dot" style="--c:#e8c35a"></span>Аполлоны<span class="hint">пересекают орбиту Земли</span></label>
+          <label><input type="checkbox" data-cls="AMO" checked /><span class="dot" style="--c:#6fc3e8"></span>Амуры<span class="hint">подходят снаружи</span></label>
+          <label><input type="checkbox" data-cls="ATE" checked /><span class="dot" style="--c:#e8935a"></span>Атоны<span class="hint">в основном внутри</span></label>
+          <label><input type="checkbox" data-cls="IEO" checked /><span class="dot" style="--c:#b58be8"></span>Атиры<span class="hint">целиком внутри</span></label>
+          <label><input type="checkbox" id="chk-pha" /><span class="dot" style="--c:#ef5b5b"></span>Только потенциально опасные</label>
+          <label><input type="checkbox" id="chk-orbits" checked />Орбиты планет</label>
+          <label><input type="checkbox" id="chk-grid" />Сетка расстояний</label>
+          <label><input type="checkbox" id="chk-sky" checked />Звёздное небо</label>
+          <label class="range">Размер точек <input type="range" id="rng-size" min="0.5" max="2.5" step="0.1" value="1" /></label>
+        </details>
+
+        <details>
+          <summary>Перейти к</summary>
+          <div class="chips">
+            <button data-goto="overview">Вся система</button>
+            <button data-goto="sun">Солнце</button>
+            <button data-goto="mercury">Меркурий</button>
+            <button data-goto="venus">Венера</button>
+            <button data-goto="earth">Земля</button>
+            <button data-goto="moon">Луна</button>
+            <button data-goto="mars">Марс</button>
+            <button data-goto="jupiter">Юпитер</button>
+            <button data-goto="saturn">Сатурн</button>
+            <button data-goto="uranus">Уран</button>
+            <button data-goto="neptune">Нептун</button>
+          </div>
+        </details>
+
+        <details>
+          <summary>Космические телескопы</summary>
+          <ul id="telescopes"></ul>
+        </details>
+
+        <details>
+          <summary>Каталог и источники</summary>
+          <div class="catalog small">
+            <div id="st-neo"></div>
+            <div id="st-pha"></div>
+            <div id="st-upd"></div>
+          </div>
+          <p id="credits" class="secondary small"></p>
+        </details>
+      </div>
+    </aside>
+
+    <aside id="card" class="card" hidden>
+      <button id="card-close" class="icon" title="Закрыть" aria-label="Закрыть">
+        <svg viewBox="0 0 16 16" width="14" height="14"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+      </button>
+      <div id="card-body"></div>
+    </aside>
+
+    <div id="model-overlay" hidden>
+      <div class="mo-head">
+        <div><div id="mo-title"></div><div class="secondary small">3D-модель NASA. Крути пальцем или мышью, колёсиком или щипком — приближай.</div></div>
+        <button id="mo-close" class="icon" title="Закрыть" aria-label="Закрыть">
+          <svg viewBox="0 0 16 16" width="14" height="14"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div id="mo-stage"></div>
+    </div>
+
+    <div id="hud-bottom" class="small">
+      <div id="readout"></div>
+      <div id="scalebar"><div id="scalebar-line"></div><div id="scalebar-text">—</div></div>
+    </div>
+
+    <div id="loading">
+      <div class="big">Загружаю каталог</div>
+      <div class="secondary" id="loading-text">43 тысячи околоземных астероидов, планеты и телескопы</div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

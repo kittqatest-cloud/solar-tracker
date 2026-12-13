@@ -1,0 +1,15 @@
+# Texture credits
+
+| File | Source |
+|---|---|
+| mars.jpg, venus.jpg, jupiter.jpg, saturn.jpg, neptune.jpg | NASA 3D Resources, https://github.com/nasa/NASA-3D-Resources ("Images and Textures") |
+| stars.jpg | NASA 3D Resources, "Tycho Star Map" (NASA SVS; equatorial J2000, RA 0h at the centre) |
+| earth_day.jpg, earth_night.jpg, earth_clouds.png | three.js examples (examples/textures/planets), based on NASA Blue Marble and Black Marble |
+| moon.jpg | NASA SVS CGI Moon Kit, lroc_color_poles_2k.tif (LRO), converted to JPEG |
+
+Venus shows the Magellan radar surface map (the real planet is covered by clouds).
+Mercury, Uranus, the Sun and Saturn's rings are generated in code (src/visuals.ts);
+the ring transmission follows the known C, B, A rings, Cassini Division, Encke Gap and F ring.
+
+milkyway.jpg and public/data/sky_stars.json are derived from stars.jpg by data/make_sky.py:
+the stars are detected as brightness peaks and drawn as points, the rest is the background glow.
