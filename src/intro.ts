@@ -176,7 +176,19 @@ function buildNeighbours(group: THREE.Group, sun: THREE.Vector3, tex: THREE.Text
 }
 
 /** Shows the start screen; resolves when the user starts the simulation. */
-export function showIntro(root: HTMLElement): Promise<IntroChoice> {
+export interface IntroHooks {
+  /** Runs inside the user's tap (start, help or skip): phones allow sound only from a gesture. */
+  onGesture?: () => void;
+  /** Whether sound is on (the narration follows the music switch). */
+  soundOn?: () => boolean;
+  /** Lower the music while the narrator speaks. */
+  duck?: (on: boolean) => void;
+}
+
+export function showIntro(root: HTMLElement, hooks: IntroHooks = {}): Promise<IntroChoice> {
+  // fetch the Pale Blue Dot picture now, so it is there when its moment comes
+  const dotImg = new Image();
+  dotImg.src = `${import.meta.env.BASE_URL}textures/pale_blue_dot.jpg`;
   return new Promise((resolve) => {
     const wrap = document.createElement("div");
     wrap.id = "intro";
@@ -251,6 +263,7 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
     renderer.compile(scene, camera); // shaders of the galaxy scene, before the show starts
     // a tap on the picture skips the opening and lands on the resting view
     renderer.domElement.addEventListener("pointerdown", () => {
+      hooks.onGesture?.();
       if (leaving) return;
       markBangOver();
       const now = clock;
@@ -338,7 +351,7 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
           renderer.forceContextLoss();
           wrap.remove();
           const choice = leaving.choice;
-          if (dot) playPaleBlueDot(dot).then(() => resolve(choice));
+          if (dot) playPaleBlueDot(dot, hooks).then(() => resolve(choice));
           else resolve(choice);
           return;
         }
@@ -378,6 +391,8 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
     frame = requestAnimationFrame(loop);
     let dot: HTMLElement | null = null;
     const leave = (choice: IntroChoice) => {
+      hooks.onGesture?.();
+      unlockSpeech();
       if (leaving) return;
       markBangOver();
       if (choice === "start" && paleBlueDotDue()) {
@@ -424,14 +439,26 @@ function paleBlueDotCard(): HTMLElement {
   return el;
 }
 
-function playPaleBlueDot(el: HTMLElement): Promise<void> {
+function playPaleBlueDot(el: HTMLElement, hooks: IntroHooks): Promise<void> {
   try { localStorage.setItem(DOT_KEY, String(Date.now())); } catch { /* private mode */ }
   el.classList.add("playing");
   return new Promise((done) => {
     let finished = false;
+    let speaking = false;
+    // the narrator reads the line once it is on screen; the card waits for the end of the reading
+    window.setTimeout(() => {
+      if (finished || hooks.soundOn?.() === false) return;
+      speaking = speakQuote(() => {
+        speaking = false;
+        hooks.duck?.(false);
+        window.setTimeout(finish, 2500);
+      });
+      if (speaking) hooks.duck?.(true);
+    }, 3200);
     const finish = () => {
       if (finished) return;
       finished = true;
+      if (speaking) { speechSynthesis.cancel(); hooks.duck?.(false); }
       el.style.transition = "opacity 1.2s";
       el.style.opacity = "0";
       setTimeout(() => { el.remove(); }, 1300);
@@ -439,6 +466,43 @@ function playPaleBlueDot(el: HTMLElement): Promise<void> {
     };
     // give the reader a moment before a tap counts, so the click that started the flight does not skip it
     setTimeout(() => el.addEventListener("pointerdown", finish), 600);
-    setTimeout(finish, 12000);
+    setTimeout(() => { if (!speaking) finish(); }, 12000);
+    setTimeout(finish, 25000); // in case a speech engine never reports its end
   });
+}
+
+// ---------- the narrator ----------
+// The device's own speech synthesis reads the line in Russian (or English where no Russian voice
+// exists), but only with a natural-sounding voice; it is not an imitation of anyone's voice.
+
+const QUOTE_RU = "Взгляните ещё раз на эту точку. Это здесь. Это наш дом. Это мы. ... Карл Саган.";
+const QUOTE_EN = "Look again at that dot. That's here. That's home. That's us. ... Carl Sagan.";
+
+/** iOS speaks only if the first utterance comes from a tap: an empty one opens the way. */
+function unlockSpeech(): void {
+  if (!("speechSynthesis" in window)) return;
+  try { speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch { /* no speech */ }
+}
+
+function speakQuote(onEnd: () => void): boolean {
+  if (!("speechSynthesis" in window)) return false;
+  const voices = speechSynthesis.getVoices();
+  const ru = voices.filter((v) => v.lang.toLowerCase().startsWith("ru"));
+  const en = voices.filter((v) => v.lang.toLowerCase().startsWith("en"));
+  // only voices that sound human: the old built-in ones (e.g. "Microsoft Pavel") are robotic,
+  // and then the line stays as text on screen
+  const human = /google|natural|neural|premium|enhanced|siri/i;
+  const pick = (list: SpeechSynthesisVoice[]) => list.find((v) => human.test(v.name));
+  const voice = pick(ru) ?? pick(en);
+  if (!voice) return false;
+  const u = new SpeechSynthesisUtterance(voice.lang.toLowerCase().startsWith("ru") ? QUOTE_RU : QUOTE_EN);
+  u.voice = voice;
+  u.lang = voice.lang;
+  u.rate = 0.82;
+  u.pitch = 0.9;
+  u.onend = onEnd;
+  u.onerror = onEnd;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+  return true;
 }

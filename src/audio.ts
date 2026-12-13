@@ -20,9 +20,18 @@ export class SpaceAudio {
 
   /** Must be called from a user gesture (browsers block audio until then). */
   start(): void {
+    // iOS: play through the silent switch like a media app (Safari 16.4+)
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (session) session.type = "playback";
     if (!this.ctx) this.init();
     void this.ctx!.resume();
     this.apply();
+  }
+
+  /** Lower the music under a narrator, or bring it back. */
+  duck(on: boolean): void {
+    if (!this.ctx || !this.musicBus) return;
+    this.musicBus.gain.setTargetAtTime(on ? 0.035 : 0.11, this.ctx.currentTime, 0.4);
   }
 
   toggle(): boolean {

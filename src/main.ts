@@ -1932,6 +1932,8 @@ async function main(): Promise<void> {
   $("#help-open-2").addEventListener("click", openHelp);
   $("#help-close").addEventListener("click", closeHelp);
   $("#help-done").addEventListener("click", closeHelp);
+  // a tap on the dimmed backdrop closes it too
+  $("#help").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeHelp(); });
   help.addEventListener("click", (e) => {
     if (e.target === help) closeHelp();
   });
@@ -2516,10 +2518,14 @@ if ("serviceWorker" in navigator && import.meta.env.PROD) {
 
 // the start screen runs while the catalogue loads underneath
 const audio = new SpaceAudio();
-const introDone: Promise<IntroChoice> = showIntro(document.body).then((choice) => {
-  audio.start(); // the click is the gesture browsers need before playing sound
-  return choice;
+// sound may start only inside a tap on phones: the intro calls back from its buttons and the skip tap
+const introDone: Promise<IntroChoice> = showIntro(document.body, {
+  onGesture: () => audio.start(),
+  soundOn: () => audio.enabled,
+  duck: (on) => audio.duck(on),
 });
+// and if the intro was left some other way, the first tap anywhere starts it
+document.addEventListener("pointerdown", () => audio.start(), { once: true, capture: true });
 
 main().catch((err: unknown) => {
   $("#loading").classList.add("error");
