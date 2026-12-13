@@ -2054,20 +2054,9 @@ async function main(): Promise<void> {
   function renderDebris(): void {
     const n = [0, 0, 0, 0];
     sats?.cloud.sources.forEach((x) => n[x.group]++);
-    let html = `<div class="kind">Миссия · Космический мусор</div><h2>Что летает вокруг Земли</h2>`;
-    html += `<p>Вокруг Земли летают десятки тысяч предметов, которые видят радары: работающие спутники, отработавшие, ступени ракет и обломки. По оценке ESA, обломков крупнее 1 см — больше миллиона. На скорости 7–8 км/с даже такой кусочек пробивает обшивку.</p>`;
-    const groups: [string, string, number][] = [
-      ["#bfcce6", "Спутники Starlink", n[0]], ["#66bfff", "Другие работающие спутники", n[1]],
-      ["#ffd94d", "Космические станции (МКС, Тяньгун)", n[2]], ["#ff6654", "Обломки трёх крупных катастроф", n[3]],
-    ];
-    html += groups.map(([c, name, cnt], i) => `<label class="comp-row" style="cursor:pointer"><input type="checkbox" data-satg="${i}" ${satGroupOn[i] ? "checked" : ""} /><span class="dot" style="--c:${c}"></span><div><b>${name}</b> · ${nf(0).format(cnt)}</div></label>`).join("");
-    if (!sats) html += `<div class="note">Данные о спутниках ещё не загрузились или сегодня недоступны (CelesTrak).</div>`;
-    html += `<div class="note danger"><b>Синдром Кесслера.</b> Если обломков станет слишком много, каждое столкновение будет порождать новые, и цепная реакция сделает некоторые орбиты непригодными на десятилетия.</div>`;
-    html += `<p class="secondary small">Две катастрофы на карте: в 2007 году Китай сбил ракетой свой метеоспутник «Фэнъюнь-1C»; в 2009 году американский Iridium 33 столкнулся с отработавшим «Космосом-2251». МКС несколько раз в год уклоняется от обломков. Данные: NORAD через CelesTrak.</p>`;
-    html += `<div class="actions"><button data-debris="show" class="ghost">Показать вокруг Земли</button><button data-debris="iss" class="ghost">Найти МКС</button></div>`;
     // the game part: catch a real dead object and bring it down
     const removed = Number(localStorage.getItem("removedTonnes") ?? 0);
-    html += `<h2 style="margin-top:18px">Убери мусор с орбиты</h2>`;
+    let html = `<div class="kind">Миссия · Космический мусор</div><h2>Убери мусор с орбиты</h2>`;
     html += `<p>Выбери настоящий «мёртвый» объект и способ, которым уборщик его поймает. Он догонит цель по её настоящей орбите, схватит и утащит вниз, в атмосферу, где оба сгорят.</p>`;
     html += `<div class="m-field"><label>Цель</label><div class="chip-row">${derelicts.map((o) => {
       const inf = DERELICT_INFO[o.NORAD_CAT_ID];
@@ -2082,6 +2071,17 @@ async function main(): Promise<void> {
     html += `<p class="small">${escapeHtml(METHODS[missionState.cleanMethod].story)}</p>`;
     html += `<div class="actions"><button data-clean="go">Запустить уборщика</button></div>`;
     if (removed > 0) html += `<p class="secondary small">Ты уже убрал с орбиты ${nf(1).format(removed)} т мусора.</p>`;
+    html += `<h2 style="margin-top:18px">Что летает вокруг Земли</h2>`;
+    html += `<p>Вокруг Земли летают десятки тысяч предметов, которые видят радары: работающие спутники, отработавшие, ступени ракет и обломки. По оценке ESA, обломков крупнее 1 см — больше миллиона. На скорости 7–8 км/с даже такой кусочек пробивает обшивку.</p>`;
+    const groups: [string, string, number][] = [
+      ["#bfcce6", "Спутники Starlink", n[0]], ["#66bfff", "Другие работающие спутники", n[1]],
+      ["#ffd94d", "Космические станции (МКС, Тяньгун)", n[2]], ["#ff6654", "Обломки трёх крупных катастроф", n[3]],
+    ];
+    html += groups.map(([c, name, cnt], i) => `<label class="comp-row" style="cursor:pointer"><input type="checkbox" data-satg="${i}" ${satGroupOn[i] ? "checked" : ""} /><span class="dot" style="--c:${c}"></span><div><b>${name}</b> · ${nf(0).format(cnt)}</div></label>`).join("");
+    if (!sats) html += `<div class="note">Данные о спутниках ещё не загрузились или сегодня недоступны (CelesTrak).</div>`;
+    html += `<div class="note danger"><b>Синдром Кесслера.</b> Если обломков станет слишком много, каждое столкновение будет порождать новые, и цепная реакция сделает некоторые орбиты непригодными на десятилетия.</div>`;
+    html += `<p class="secondary small">Две катастрофы на карте: в 2007 году Китай сбил ракетой свой метеоспутник «Фэнъюнь-1C»; в 2009 году американский Iridium 33 столкнулся с отработавшим «Космосом-2251». МКС несколько раз в год уклоняется от обломков. Данные: NORAD через CelesTrak.</p>`;
+    html += `<div class="actions"><button data-debris="show" class="ghost">Показать вокруг Земли</button><button data-debris="iss" class="ghost">Найти МКС</button></div>`;
     cardBody.innerHTML = html;
   }
 
