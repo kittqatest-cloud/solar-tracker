@@ -411,9 +411,9 @@ void main() {
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   #include <logdepthbuf_vertex>
   float s = sqrt(aBright);
-  gl_PointSize = (1.3 + 4.2 * s) * uPixelRatio;
+  gl_PointSize = (1.6 + 4.6 * s) * uPixelRatio;
   vColor = aColor;
-  vAlpha = 0.35 + 0.65 * min(1.0, s * 1.6);
+  vAlpha = 0.5 + 0.5 * min(1.0, s * 1.8);
 }`;
 
 const starFragment = /* glsl */ `
@@ -428,6 +428,14 @@ void main() {
   float a = smoothstep(1.0, 0.0, d);
   gl_FragColor = vec4(vColor, a * a * vAlpha);
 }`;
+
+/** A planet's moon with its NASA surface map (public/textures/moons). */
+export function createSatellite(id: string, radius: number): THREE.Mesh {
+  return new THREE.Mesh(
+    new THREE.SphereGeometry(radius, 64, 32),
+    new THREE.MeshStandardMaterial({ map: tex(`moons/${id}.jpg`), roughness: 1, metalness: 0 }),
+  );
+}
 
 /** Point stars found on the NASA Tycho map by data/make_sky.py: [ra, dec, brightness, r, g, b]. */
 function createStarPoints(stars: number[][]): THREE.Points {

@@ -108,6 +108,7 @@ details label .hint { color: var(--secondary); font-size: 12px; margin-left: aut
 details label.range input { flex: 1; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.sat-chips { margin: 4px 0 8px; }
 .catalog { display: grid; gap: 2px; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
 
 /* ---------- object card ---------- */
@@ -165,6 +166,18 @@ details label.range input { flex: 1; }
   pointer-events: none; color: var(--secondary); text-shadow: 0 1px 3px #000;
 }
 #readout b { color: var(--text); font-weight: 500; }
+.hud-left { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+#legend { pointer-events: auto; padding: 8px 12px; text-shadow: none; color: var(--text); max-width: 330px; }
+#legend-toggle { background: none; padding: 0; color: var(--secondary); font-size: 12px; }
+#legend.open #legend-toggle { margin-bottom: 6px; }
+#legend-body { display: none; }
+#legend.open #legend-body { display: block; }
+.lg-title { font-weight: 600; margin-bottom: 4px; }
+.lg-row { display: flex; align-items: center; gap: 8px; padding: 1px 0; color: #c9ccd1; }
+.lg-note { color: var(--secondary); margin-top: 6px; }
+.dot.star { background: #fff; width: 4px; height: 4px; margin: 0 2.5px; }
+#card .actions button.ghost { background: var(--row); color: var(--text); font-weight: 400; }
+#card .actions button.ghost:hover { background: var(--row-hover); }
 #readout .important { color: var(--important); }
 #scalebar { text-align: center; min-width: 100px; font-variant-numeric: tabular-nums; }
 #scalebar-line { height: 5px; border: 1.5px solid #c9ccd1; border-top: 0; margin: 0 auto 3px; }

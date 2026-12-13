@@ -254,6 +254,47 @@ def fetch_spacecraft(now: datetime) -> list[dict]:
     return out
 
 
+# major moons: Horizons id, key, parent planet, mean radius km
+MOONS = [
+    ("401", "phobos", "mars", 11.08), ("402", "deimos", "mars", 6.2),
+    ("501", "io", "jupiter", 1821.6), ("502", "europa", "jupiter", 1560.8),
+    ("503", "ganymede", "jupiter", 2634.1), ("504", "callisto", "jupiter", 2410.3),
+    ("601", "mimas", "saturn", 198.2), ("602", "enceladus", "saturn", 252.1),
+    ("603", "tethys", "saturn", 531.1), ("604", "dione", "saturn", 561.4),
+    ("605", "rhea", "saturn", 763.8), ("606", "titan", "saturn", 2574.7),
+    ("608", "iapetus", "saturn", 734.5),
+    ("705", "miranda", "uranus", 235.8), ("701", "ariel", "uranus", 578.9),
+    ("702", "umbriel", "uranus", 584.7), ("703", "titania", "uranus", 788.9),
+    ("704", "oberon", "uranus", 761.4),
+    ("801", "triton", "neptune", 1353.4),
+]
+PLANET_IDS = {"mars": "499", "jupiter": "599", "saturn": "699", "uranus": "799", "neptune": "899"}
+
+
+def fetch_moons(ref_jd: float) -> list[dict]:
+    """Planet-centred osculating elements (ecliptic J2000) at the reference epoch."""
+    print("Fetching moon orbits from Horizons...")
+    out = []
+    for hid, key, parent, radius in MOONS:
+        text = get_json(HORIZONS, {
+            "format": "json", "COMMAND": f"'{hid}'", "EPHEM_TYPE": "ELEMENTS",
+            "CENTER": f"'500@{PLANET_IDS[parent]}'", "TLIST": f"'{ref_jd}'", "REF_PLANE": "ECLIPTIC",
+            "REF_SYSTEM": "J2000", "OUT_UNITS": "AU-D", "CSV_FORMAT": "YES",
+        })["result"]
+        if "$$SOE" not in text:
+            print(f"  {key}: no data")
+            continue
+        row = [p.strip() for p in text.split("$$SOE")[1].split("$$EOE")[0].strip().split(",")]
+        ec, inc, om, w, n, ma, a = (float(row[i]) for i in (2, 4, 5, 6, 8, 9, 11))
+        out.append({
+            "id": key, "parent": parent, "radiusKm": radius,
+            "a": a, "e": ec, "i": math.radians(inc), "node": math.radians(om), "peri": math.radians(w),
+            "m0": math.radians(ma), "n": math.radians(n), "epoch": ref_jd,
+        })
+    print(f"  {len(out)} moons")
+    return out
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)
@@ -265,6 +306,8 @@ def main() -> None:
     approaches = fetch_approaches()
     sentry = fetch_sentry()
     info["sentry"] = {des: sentry[des] for des in info["pdes"] if des in sentry}
+    moons = fetch_moons(ref_jd)
+    (OUT_DIR / "moons.json").write_text(json.dumps(moons, separators=(",", ":")), encoding="utf-8")
     spacecraft = fetch_spacecraft(now)
     (OUT_DIR / "spacecraft.json").write_text(json.dumps(spacecraft, separators=(",", ":")), encoding="utf-8")
 

@@ -43,6 +43,15 @@ export interface SpacecraftData {
   samples: number[][]; // [jd, x, y, z] geocentric ecliptic AU
 }
 
+export interface MoonData {
+  id: string;
+  parent: string; // planet id
+  radiusKm: number;
+  a: number; e: number; i: number; node: number; peri: number; m0: number;
+  n: number; // mean motion, rad/day
+  epoch: number;
+}
+
 export interface AppData {
   meta: Meta;
   elems: Float32Array;
@@ -50,6 +59,7 @@ export interface AppData {
   approaches: Approach[];
   spacecraft: SpacecraftData[];
   stars: number[][];
+  moons: MoonData[];
 }
 
 const base = `${import.meta.env.BASE_URL}data/`;
@@ -61,16 +71,17 @@ async function json<T>(file: string): Promise<T> {
 }
 
 export async function loadData(): Promise<AppData> {
-  const [meta, info, approaches, spacecraft, stars, bin] = await Promise.all([
+  const [meta, info, approaches, spacecraft, stars, moons, bin] = await Promise.all([
     json<Meta>("meta.json"),
     json<NeoInfo>("neo_info.json"),
     json<Approach[]>("approaches.json"),
     json<SpacecraftData[]>("spacecraft.json").catch(() => []),
     json<number[][]>("sky_stars.json").catch(() => []),
+    json<MoonData[]>("moons.json").catch(() => []),
     fetch(base + "neo.bin").then((r) => {
       if (!r.ok) throw new Error(`neo.bin: HTTP ${r.status}`);
       return r.arrayBuffer();
     }),
   ]);
-  return { meta, info, approaches, spacecraft, stars, elems: new Float32Array(bin) };
+  return { meta, info, approaches, spacecraft, stars, moons, elems: new Float32Array(bin) };
 }

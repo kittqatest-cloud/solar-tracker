@@ -13,3 +13,7 @@ the ring transmission follows the known C, B, A rings, Cassini Division, Encke G
 
 milkyway.jpg and public/data/sky_stars.json are derived from stars.jpg by data/make_sky.py:
 the stars are detected as brightness peaks and drawn as points, the rest is the background glow.
+
+moons/*.jpg: NASA 3D Resources ("Images and Textures", e.g. "Jupiter - Io (A)"). For Miranda, Ariel,
+Umbriel, Titania, Oberon and Triton the never-imaged (black) parts are filled with a flat mean colour by
+data/fill_moon_maps.py; the untouched maps are in moons/original/.

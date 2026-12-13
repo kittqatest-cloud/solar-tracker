@@ -3,16 +3,22 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { AsteroidCloud } from "./asteroids";
 import {
-  CLASS_TEXT, moonGeocentric, PLANET_FACTS, SEARCH_ALIASES, spacecraftGeocentric, TELESCOPES,
+  CLASS_TEXT, moonGeocentric, PLANET_FACTS, PLANET_GENITIVE, SATELLITES, SEARCH_ALIASES, spacecraftGeocentric, TELESCOPES,
 } from "./bodies";
-import { type Approach, loadData } from "./data";
+import { type Approach, loadData, type MoonData } from "./data";
 import { loadModel, ModelViewer, MODEL_FILES } from "./modelViewer";
 import {
   AU_KM, dateFromJd, diameterFromH, distance, jdFromDate, K_GAUSS, LD_AU, orbitPath, periodDays,
-  type Vec3,
+  positionFromE, solveKepler, type Vec3,
 } from "./orbit";
 import { PLANETS, planetElements, planetPosition } from "./planets";
-import { createMoon, createPlanet, createSky, createSun, type PlanetVisual, rockGeometry } from "./visuals";
+import { createMoon, createPlanet, createSatellite, createSky, createSun, type PlanetVisual, rockGeometry } from "./visuals";
+
+/** Planet-centred position of a moon (ecliptic AU) from Horizons osculating elements. */
+function satOffset(m: MoonData, jd: number): Vec3 {
+  const el = { a: m.a, e: m.e, i: m.i, node: m.node, peri: m.peri, m0: m.m0, epoch: m.epoch };
+  return positionFromE(el, solveKepler(m.m0 + m.n * (jd - m.epoch), m.e));
+}
 
 // ---------- helpers ----------
 
@@ -177,6 +183,7 @@ type Selection =
   | { kind: "planet"; id: string }
   | { kind: "moon" }
   | { kind: "craft"; id: string }
+  | { kind: "sat"; id: string }
   | { kind: "asteroid"; k: number }
   | { kind: "approach"; ap: Approach };
 
@@ -187,7 +194,7 @@ interface Body {
   group: THREE.Group;
   marker: THREE.Sprite;
   label: CSS2DObject;
-  nearEarth: boolean;
+  parent: string | null; // planet id: hide the marker while it overlaps the planet on screen
 }
 
 const sameSel = (a: Selection | null, b: Selection | null) => JSON.stringify(a) === JSON.stringify(b);
@@ -236,7 +243,7 @@ async function main(): Promise<void> {
   const sunLabel = label(MAP_NAMES.sun, "planet");
   sunGroup.add(sunLabel);
   scene.add(sunGroup);
-  bodies.push({ sel: { kind: "sun" }, name: "Солнце", radius: SUN_RADIUS, group: sunGroup, marker: sunGlow, label: sunLabel, nearEarth: false });
+  bodies.push({ sel: { kind: "sun" }, name: "Солнце", radius: SUN_RADIUS, group: sunGroup, marker: sunGlow, label: sunLabel, parent: null });
 
   // Planets
   const orbitGroup = new THREE.Group();
@@ -254,7 +261,7 @@ async function main(): Promise<void> {
     group.add(l);
     scene.add(group);
     orbitGroup.add(orbitLine(orbitPath(planetElements(p, jdNow), 360), p.color, p.id === "earth" ? 0.5 : 0.28));
-    bodies.push({ sel: { kind: "planet", id: p.id }, name: p.name, radius, group, marker: m, label: l, nearEarth: false });
+    bodies.push({ sel: { kind: "planet", id: p.id }, name: p.name, radius, group, marker: m, label: l, parent: null });
   }
 
   // Moon
@@ -264,7 +271,7 @@ async function main(): Promise<void> {
   const moonLabel = label(MAP_NAMES.moon, "planet");
   moonGroup.add(moonMesh, moonMarker, moonLabel);
   scene.add(moonGroup);
-  bodies.push({ sel: { kind: "moon" }, name: "Луна", radius: MOON_RADIUS, group: moonGroup, marker: moonMarker, label: moonLabel, nearEarth: true });
+  bodies.push({ sel: { kind: "moon" }, name: "Луна", radius: MOON_RADIUS, group: moonGroup, marker: moonMarker, label: moonLabel, parent: "earth" });
   const moonOrbit = new THREE.Group();
   {
     const pts: Vec3[] = [];
@@ -272,6 +279,31 @@ async function main(): Promise<void> {
     moonOrbit.add(orbitLine(pts, 0x9fb3c8, 0.3));
   }
   scene.add(moonOrbit);
+
+  // Moons of the other planets
+  const satOrbits: { group: THREE.Group; parent: string }[] = [];
+  for (const m of data.moons) {
+    const info = SATELLITES[m.id];
+    const group = new THREE.Group();
+    const radius = m.radiusKm / AU_KM;
+    const mesh = createSatellite(m.id, radius);
+    mesh.name = "surface";
+    const mk = marker(discTex, 0xc9ccd1, 0.012);
+    const l = label(info?.en ?? m.id, "craft");
+    group.add(mesh, mk, l);
+    scene.add(group);
+    bodies.push({ sel: { kind: "sat", id: m.id }, name: info?.ru ?? m.id, radius, group, marker: mk, label: l, parent: m.parent });
+    const og = new THREE.Group();
+    const pts: Vec3[] = [];
+    for (let k = 0; k <= 180; k++) {
+      pts.push(positionFromE({ a: m.a, e: m.e, i: m.i, node: m.node, peri: m.peri, m0: 0, epoch: 0 }, (k / 180) * Math.PI * 2));
+    }
+    og.add(orbitLine(pts, 0x8b9096, 0.28));
+    scene.add(og);
+    satOrbits.push({ group: og, parent: m.parent });
+  }
+  const moonByID = new Map(data.moons.map((m) => [m.id, m]));
+  const planetBody = new Map(bodies.filter((b) => b.sel.kind === "planet").map((b) => [(b.sel as { id: string }).id, b]));
 
   // Space telescopes; the 3D model is attached when the camera comes close
   const craftModels = new Map<string, { holder: THREE.Group; size: number } | "loading">();
@@ -283,7 +315,7 @@ async function main(): Promise<void> {
     const l = label(MAP_NAMES[sc.id] ?? sc.name, "craft");
     group.add(l);
     scene.add(group);
-    bodies.push({ sel: { kind: "craft", id: sc.id }, name: sc.name, radius: 0, group, marker: m, label: l, nearEarth: true });
+    bodies.push({ sel: { kind: "craft", id: sc.id }, name: sc.name, radius: 0, group, marker: m, label: l, parent: "earth" });
   }
 
   function craftModel(id: string, group: THREE.Group): { holder: THREE.Group; size: number } | null {
@@ -332,6 +364,7 @@ async function main(): Promise<void> {
     follow: { kind: "sun" } as Selection | null,
     flight: null as null | { t0: number; dur: number; fromTarget: THREE.Vector3; dir: THREE.Vector3; fromLen: number; toLen: number },
     exaggerated: "",
+    camMode: "chase" as "chase" | "fixed", // chase: fly along with the object; fixed: stay, watch it pass
   };
 
   const earthDef = PLANETS.find((p) => p.id === "earth")!;
@@ -348,6 +381,10 @@ async function main(): Promise<void> {
         return g ? add(earthPos(jd), g) : null;
       }
       case "asteroid": return cloud.position(sel.k, jd);
+      case "sat": {
+        const m = moonByID.get(sel.id)!;
+        return add(planetPosition(PLANETS.find((p) => p.id === m.parent)!, jd), satOffset(m, jd));
+      }
       case "approach": return null;
     }
   }
@@ -369,6 +406,7 @@ async function main(): Promise<void> {
         return (p.radiusKm / AU_KM) * (p.id === "saturn" ? 9 : 5.5);
       }
       case "moon": return MOON_RADIUS * 6;
+      case "sat": return Math.max((moonByID.get(sel.id)!.radiusKm / AU_KM) * 6, 3e-7);
       case "craft": {
         const g = spacecraftGeocentric(data.spacecraft.find((s) => s.id === sel.id)!, state.jd);
         const d = g ? Math.hypot(...g) : 0.01;
@@ -475,6 +513,8 @@ async function main(): Promise<void> {
   const tile = (name: string, value: string, id = "", cls = "") =>
     `<div class="tile ${cls}"><span>${name}</span><b${id ? ` id="${id}"` : ""}>${value}</b></div>`;
   const flyButton = `<button data-act="fly">Подлететь</button>`;
+  const camText = () => (state.camMode === "chase" ? "Камера летит рядом" : "Камера стоит на месте");
+  const camButton = () => `<button data-act="cam" class="ghost" title="Переключить: лететь вместе с объектом или остаться и смотреть, как он улетает">${camText()}</button>`;
 
   function renderCard(): void {
     const sel = state.selection;
@@ -513,7 +553,7 @@ async function main(): Promise<void> {
         html += row("Шкала Палермо", nf(2).format(sentry.ps));
       }
       html += "</table>";
-      html += `<div class="actions">${flyButton}`;
+      html += `<div class="actions">${flyButton}${camButton()}`;
       html += `<a href="https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=${encodeURIComponent(pdes)}" target="_blank" rel="noopener">Страница в NASA JPL</a></div>`;
     } else if (sel.kind === "approach") {
       const ap = sel.ap;
@@ -535,7 +575,21 @@ async function main(): Promise<void> {
         html += row("Орбита", t.orbit);
       }
       html += row("Положения", "NASA JPL Horizons");
-      html += `</table><div class="actions">${flyButton}</div>`;
+      html += `</table><div class="actions">${flyButton}${camButton()}</div>`;
+    } else if (sel.kind === "sat") {
+      const m = moonByID.get(sel.id)!;
+      const info = SATELLITES[sel.id];
+      html += `<div class="kind">Спутник ${PLANET_GENITIVE[m.parent] ?? ""}</div><h2>${escapeHtml(info?.ru ?? sel.id)}</h2>`;
+      const periodD = (2 * Math.PI) / m.n;
+      const orbit = periodD < 1 ? `${nf(1).format(periodD * 24)} ч` : `${nf(1).format(periodD)} сут`;
+      html += `<div class="tiles">${tile("От Земли", shortDistance(sel), "tile-earth")}${tile("Диаметр", fmtKm(m.radiusKm * 2))}${tile("Оборот", orbit)}</div>`;
+      if (info) html += `<p>${escapeHtml(info.fact)}</p>`;
+      if (info?.partial) html += `<div class="note">Серые области никто никогда не видел: «Вояджер-2» пролетел мимо один раз и снял только освещённую половину.</div>`;
+      html += `<table><tbody id="live">${liveRows(sel, false)}</tbody>`;
+      html += row(`Расстояние до ${PLANET_GENITIVE[m.parent] ?? "планеты"}`, fmtKm(m.a * AU_KM));
+      if (m.i > Math.PI / 2) html += row("Направление", "обратное (ретроградное)");
+      html += row("Орбита", "NASA JPL Horizons");
+      html += `</table><div class="actions">${flyButton}${camButton()}</div>`;
     } else {
       const name = nameOf(sel);
       const fact = sel.kind === "planet" ? PLANET_FACTS[sel.id]
@@ -547,9 +601,15 @@ async function main(): Promise<void> {
       const year = sel.kind === "planet" ? fmtYears(periodDays(PLANETS.find((x) => x.id === sel.id)!.el[0]) / 365.25).replace(" года", " г.") : sel.kind === "moon" ? "27,3 сут" : "—";
       const isEarth = sel.kind === "planet" && sel.id === "earth";
       html += `<div class="tiles">${tile(isEarth ? "От Солнца" : "От Земли", shortDistance(sel), "tile-earth")}${tile("Диаметр", fmtKm(diam))}${tile(sel.kind === "moon" ? "Оборот" : "Год", year)}</div>`;
-      html += `<p>${escapeHtml(fact)}</p><table><tbody id="live">${liveRows(sel, false)}</tbody>`;
+      html += `<p>${escapeHtml(fact)}</p>`;
+      const sats = sel.kind === "planet" ? data.moons.filter((m) => m.parent === sel.id) : [];
+      if (sats.length) {
+        html += `<div class="secondary small">Спутники</div><div class="chips sat-chips">${sats
+          .map((m) => `<button data-sat="${m.id}">${escapeHtml(SATELLITES[m.id]?.ru ?? m.id)}</button>`).join("")}</div>`;
+      }
+      html += `<table><tbody id="live">${liveRows(sel, false)}</tbody>`;
       if (sel.kind === "planet") html += row("Большая полуось", `${nf(3).format(PLANETS.find((x) => x.id === sel.id)!.el[0])} а. е.`);
-      html += `</table><div class="actions">${flyButton}</div>`;
+      html += `</table><div class="actions">${flyButton}${camButton()}</div>`;
     }
     cardBody.innerHTML = html;
   }
@@ -591,12 +651,30 @@ async function main(): Promise<void> {
   });
 
   cardBody.addEventListener("click", (ev) => {
+    const satBtn = (ev.target as HTMLElement).closest("[data-sat]") as HTMLElement | null;
+    if (satBtn) {
+      const sel: Selection = { kind: "sat", id: satBtn.dataset.sat! };
+      select(sel);
+      flyTo(sel);
+      return;
+    }
     if ((ev.target as HTMLElement).closest("#model-box")) {
       openModelOverlay();
       return;
     }
     const btn = (ev.target as HTMLElement).closest("[data-act]") as HTMLElement | null;
     if (btn?.dataset.act === "fly" && state.selection) flyTo(state.selection);
+    if (btn?.dataset.act === "cam") {
+      state.camMode = state.camMode === "chase" ? "fixed" : "chase";
+      if (state.camMode === "fixed") {
+        state.follow = null; // the camera stays where it is; the object flies on
+        state.flight = null;
+      } else if (state.selection) {
+        state.follow = state.selection;
+        flyTo(state.selection, camera.position.distanceTo(controls.target));
+      }
+      btn.textContent = camText();
+    }
   });
   $("#card-close").addEventListener("click", () => select(null));
 
@@ -660,6 +738,17 @@ async function main(): Promise<void> {
     });
   });
   phaBox.addEventListener("change", updateFilter);
+  $<HTMLInputElement>("#chk-ast").addEventListener("change", (e) => {
+    cloud.points.visible = (e.target as HTMLInputElement).checked;
+  });
+  const legend = $("#legend");
+  if (window.innerWidth > 800) legend.classList.add("open");
+  const syncLegend = () => ($("#legend-toggle").textContent = legend.classList.contains("open") ? "Скрыть легенду" : "Что за точки?");
+  syncLegend();
+  $("#legend-toggle").addEventListener("click", () => {
+    legend.classList.toggle("open");
+    syncLegend();
+  });
   $<HTMLInputElement>("#chk-orbits").addEventListener("change", (e) => {
     orbitGroup.visible = (e.target as HTMLInputElement).checked;
   });
@@ -859,9 +948,80 @@ async function main(): Promise<void> {
     }
     $("#scalebar-line").style.width = `${Math.round(au / auPerPx)}px`;
     $("#scalebar-text").textContent = text;
-    const tgt = state.follow ? nameOf(state.follow) : "—";
-    $("#readout").innerHTML = `Камера в <b>${fmtDistance(dist)}</b> от объекта «${escapeHtml(tgt)}»`
+    const focus = state.selection ?? state.follow;
+    const tgt = focus ? nameOf(focus) : "—";
+    const speed = focus ? speedText(focus) : "";
+    $("#readout").innerHTML = `${focus ? `«${escapeHtml(tgt)}»${speed ? ` летит <b>${speed}</b>` : ""} · ` : ""}камера в <b>${fmtDistance(dist)}</b>`
       + (state.exaggerated ? ` · <span class="important">${state.exaggerated}</span>` : "");
+  }
+
+  /** Speed relative to the body it circles (the Sun, Earth or its planet). */
+  function speedText(sel: Selection): string {
+    const dt = 1 / 1440; // one minute
+    const rel = (jd: number): Vec3 | null => {
+      const p = positionOf(sel, jd);
+      if (!p) return null;
+      if (sel.kind === "moon" || sel.kind === "craft") return [p[0] - earthPos(jd)[0], p[1] - earthPos(jd)[1], p[2] - earthPos(jd)[2]];
+      if (sel.kind === "sat") return satOffset(moonByID.get(sel.id)!, jd);
+      return p;
+    };
+    const a = rel(state.jd - dt), b = rel(state.jd + dt);
+    if (!a || !b || sel.kind === "sun") return "";
+    const v = (distance(a, b) * AU_KM) / (2 * dt * 86400);
+    const around = sel.kind === "moon" || sel.kind === "craft" ? "вокруг Земли"
+      : sel.kind === "sat" ? `вокруг ${PLANET_GENITIVE[moonByID.get(sel.id)!.parent] ?? "планеты"}` : "вокруг Солнца";
+    return `${nf(v < 10 ? 2 : 1).format(v)} км/с ${around}`;
+  }
+
+  // ---------- motion trail of the selected object ----------
+
+  const TRAIL_N = 300;
+  const trailPos = new Float32Array(TRAIL_N * 3);
+  const trailCol = new Float32Array(TRAIL_N * 3);
+  const trailGeo = new THREE.BufferGeometry();
+  trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPos, 3));
+  trailGeo.setAttribute("color", new THREE.BufferAttribute(trailCol, 3));
+  const trail = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({
+    vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  }));
+  trail.frustumCulled = false;
+  scene.add(trail);
+  let trailHist: { jd: number; p: Vec3 }[] = [];
+  let trailKey = "";
+  function updateTrail(jd: number, rateDaysPerSec: number): void {
+    const sel = state.selection;
+    const key = sel ? JSON.stringify(sel) : "";
+    const p = sel ? positionOf(sel, jd) : null;
+    if (key !== trailKey || !p) {
+      trailHist = [];
+      trailKey = key;
+    }
+    if (!p) {
+      trail.visible = false;
+      return;
+    }
+    const last = trailHist[trailHist.length - 1];
+    const step = Math.max(rateDaysPerSec * 0.05, 1e-9); // one sample per 50 ms of animation
+    if (last && Math.abs(jd - last.jd) > step * 60) trailHist = []; // a jump in time: start over
+    if (!last || Math.abs(jd - last.jd) >= step) {
+      trailHist.push({ jd, p });
+      if (trailHist.length > TRAIL_N) trailHist.shift();
+    }
+    const n = trailHist.length;
+    for (let k = 0; k < n; k++) {
+      const q = trailHist[k].p;
+      // offsets from the current position keep float32 precise near the object
+      trailPos[k * 3] = q[0] - p[0];
+      trailPos[k * 3 + 1] = q[2] - p[2];
+      trailPos[k * 3 + 2] = -(q[1] - p[1]);
+      const f = (k / Math.max(1, n - 1)) ** 1.5 * 0.9;
+      trailCol.set([f, f * 0.95, f * 0.85], k * 3);
+    }
+    trailGeo.setDrawRange(0, n);
+    trailGeo.attributes.position.needsUpdate = true;
+    trailGeo.attributes.color.needsUpdate = true;
+    toV3(p, trail.position);
+    trail.visible = n > 1;
   }
 
   // ---------- keep the followed object in the free part of the screen ----------
@@ -897,7 +1057,6 @@ async function main(): Promise<void> {
 
   const tmpV = new THREE.Vector3();
   const tmpV2 = new THREE.Vector3();
-  const earthScreen = new THREE.Vector3();
   const sunDir = new THREE.Vector3();
   let last = performance.now();
   let hudTimer = 0;
@@ -938,6 +1097,15 @@ async function main(): Promise<void> {
       moonMesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(toEarth, y, z));
     }
     toV3(e, moonOrbit.position);
+    for (const so of satOrbits) so.group.position.copy(planetBody.get(so.parent)!.group.position);
+    // moons are tidally locked: the same side faces the planet
+    for (const b of bodies) {
+      if (b.sel.kind !== "sat" || !b.group.visible) continue;
+      const surf = b.group.getObjectByName("surface")!;
+      const toP = tmpV.copy(planetBody.get(b.parent!)!.group.position).sub(b.group.position).normalize();
+      const zz = new THREE.Vector3().crossVectors(toP, new THREE.Vector3(0, 1, 0)).normalize();
+      surf.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(toP, new THREE.Vector3().crossVectors(zz, toP), zz));
+    }
     if (selOrbit && selOrbitFollowsEarth) toV3(e, selOrbit.position);
 
     // camera flight / follow
@@ -952,7 +1120,10 @@ async function main(): Promise<void> {
           controls.target.lerpVectors(f.fromTarget, target, ease);
           const len = Math.exp(Math.log(f.fromLen) + (Math.log(f.toLen) - Math.log(f.fromLen)) * ease);
           camera.position.copy(controls.target).addScaledVector(f.dir, len);
-          if (t >= 1) state.flight = null;
+          if (t >= 1) {
+            state.flight = null;
+            if (state.camMode === "fixed") state.follow = null;
+          }
         } else {
           const delta = tmpV.copy(target).sub(controls.target);
           controls.target.add(delta);
@@ -960,14 +1131,13 @@ async function main(): Promise<void> {
         }
       }
     }
+    updateTrail(jd, state.playing ? state.rate : 0);
     controls.update();
     updateViewShift();
     sky.position.copy(camera.position);
 
     const w = window.innerWidth;
     const h = window.innerHeight;
-    toV3(e, earthScreen).project(camera);
-    const earthR = screenRadius(earthDef.radiusKm / AU_KM, toV3(e, tmpV));
     state.exaggerated = "";
     let modelShown = false;
 
@@ -977,9 +1147,11 @@ async function main(): Promise<void> {
       const rPx = screenRadius(b.radius, b.group.position);
       let show = b.radius === 0 || rPx < 5;
       b.label.visible = true;
-      if (b.nearEarth && earthR < 4) {
+      const parentBody = b.parent ? planetBody.get(b.parent) : undefined;
+      if (parentBody && screenRadius(parentBody.radius, parentBody.group.position) < 4) {
         tmpV.copy(b.group.position).project(camera);
-        const px = Math.hypot(((tmpV.x - earthScreen.x) * w) / 2, ((tmpV.y - earthScreen.y) * h) / 2);
+        tmpV2.copy(parentBody.group.position).project(camera);
+        const px = Math.hypot(((tmpV.x - tmpV2.x) * w) / 2, ((tmpV.y - tmpV2.y) * h) / 2);
         if (px < 14) {
           show = false;
           b.label.visible = false;

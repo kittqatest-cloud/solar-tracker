@@ -66,6 +66,7 @@
           <label><input type="checkbox" data-cls="ATE" checked /><span class="dot" style="--c:#e8935a"></span>Атоны<span class="hint">в основном внутри</span></label>
           <label><input type="checkbox" data-cls="IEO" checked /><span class="dot" style="--c:#b58be8"></span>Атиры<span class="hint">целиком внутри</span></label>
           <label><input type="checkbox" id="chk-pha" /><span class="dot" style="--c:#ef5b5b"></span>Только потенциально опасные</label>
+          <label><input type="checkbox" id="chk-ast" checked />Астероиды<span class="hint">выключи, чтобы лучше видеть звёзды</span></label>
           <label><input type="checkbox" id="chk-orbits" checked />Орбиты планет</label>
           <label><input type="checkbox" id="chk-grid" />Сетка расстояний</label>
           <label><input type="checkbox" id="chk-sky" checked />Звёздное небо</label>
@@ -124,7 +125,22 @@
     </div>
 
     <div id="hud-bottom" class="small">
-      <div id="readout"></div>
+      <div class="hud-left">
+        <div id="legend" class="card">
+          <button id="legend-toggle">Что за точки?</button>
+          <div id="legend-body">
+            <div class="lg-title">Цвет точки — тип орбиты астероида</div>
+            <div class="lg-row"><span class="dot" style="--c:#e8c35a"></span>Аполлоны · пересекают орбиту Земли</div>
+            <div class="lg-row"><span class="dot" style="--c:#6fc3e8"></span>Амуры · подходят к ней снаружи</div>
+            <div class="lg-row"><span class="dot" style="--c:#e8935a"></span>Атоны · пересекают, в основном внутри</div>
+            <div class="lg-row"><span class="dot" style="--c:#b58be8"></span>Атиры · целиком внутри орбиты Земли</div>
+            <div class="lg-row"><span class="dot" style="--c:#ef5b5b"></span>Потенциально опасные (крупные и близкие)</div>
+            <div class="lg-row"><span class="dot star"></span>Звёзды · мелкие белые, не двигаются</div>
+            <div class="lg-note">Чем крупнее точка, тем ярче (и обычно больше) астероид. Вблизи точки становятся камнями.</div>
+          </div>
+        </div>
+        <div id="readout"></div>
+      </div>
       <div id="scalebar"><div id="scalebar-line"></div><div id="scalebar-text">—</div></div>
     </div>
 
