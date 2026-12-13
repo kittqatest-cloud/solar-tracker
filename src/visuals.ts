@@ -530,3 +530,82 @@ export function rockGeometry(seed: number): THREE.BufferGeometry {
   geo.computeVertexNormals();
   return geo;
 }
+
+// ---------- belts, dust and the Oort cloud (illustrative particle fields) ----------
+
+const dustVertex = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute float aSize;
+uniform float uPixelRatio;
+void main() {
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  #include <logdepthbuf_vertex>
+  gl_PointSize = aSize * uPixelRatio;
+}`;
+
+const dustFragment = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+uniform vec3 uColor;
+uniform float uOpacity;
+void main() {
+  #include <logdepthbuf_fragment>
+  float d = length(gl_PointCoord - 0.5) * 2.0;
+  if (d > 1.0) discard;
+  gl_FragColor = vec4(uColor, (1.0 - d) * uOpacity);
+}`;
+
+function particleField(points: number[], sizes: number[], color: number, opacity: number): THREE.Points {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(points), 3));
+  geo.setAttribute("aSize", new THREE.BufferAttribute(new Float32Array(sizes), 1));
+  const pts = new THREE.Points(geo, new THREE.ShaderMaterial({
+    vertexShader: dustVertex, fragmentShader: dustFragment,
+    uniforms: { uColor: { value: new THREE.Color(color) }, uOpacity: { value: opacity }, uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) } },
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  }));
+  pts.frustumCulled = false;
+  return pts;
+}
+
+/** Dust disk between rIn and rOut (AU), thickness as a fraction of the radius. Dust is real; this density is illustrative. */
+export function createDustDisk(rIn: number, rOut: number, thickness: number, count: number, color: number, opacity: number, seed: number): THREE.Points {
+  const rand = mulberry32(seed);
+  const pts: number[] = [], sizes: number[] = [];
+  for (let k = 0; k < count; k++) {
+    const r = Math.sqrt(rIn * rIn + rand() * (rOut * rOut - rIn * rIn));
+    const a = rand() * Math.PI * 2;
+    const y = (rand() + rand() + rand() - 1.5) * thickness * r;
+    pts.push(r * Math.cos(a), y, r * Math.sin(a));
+    sizes.push(1 + rand() * 2.5);
+  }
+  return particleField(pts, sizes, color, opacity);
+}
+
+/** The Oort cloud: a hypothetical shell of comets 2,000-100,000 AU out; nobody has seen it directly. */
+export function createOortCloud(count: number): THREE.Points {
+  const rand = mulberry32(42);
+  const pts: number[] = [], sizes: number[] = [];
+  for (let k = 0; k < count; k++) {
+    // inner cloud flattened toward the ecliptic, outer cloud nearly spherical
+    const r = 2000 * Math.pow(50, rand());
+    const z = rand() * 2 - 1;
+    const flat = r < 20000 ? 0.45 : 1;
+    const a = rand() * Math.PI * 2;
+    const s = Math.sqrt(1 - z * z);
+    pts.push(r * s * Math.cos(a), r * z * flat, r * s * Math.sin(a));
+    sizes.push(1 + rand() * 1.5);
+  }
+  return particleField(pts, sizes, 0x9fc4ff, 0.55);
+}
+
+/** A thin circle in the ecliptic (for the heliopause and similar marks). */
+export function createRing(radius: number, color: number, opacity: number): THREE.Line {
+  const pts: THREE.Vector3[] = [];
+  for (let k = 0; k <= 256; k++) {
+    const a = (k / 256) * Math.PI * 2;
+    pts.push(new THREE.Vector3(radius * Math.cos(a), 0, radius * Math.sin(a)));
+  }
+  return new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthWrite: false }));
+}

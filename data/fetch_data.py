@@ -214,6 +214,7 @@ HORIZONS = "https://ssd.jpl.nasa.gov/api/horizons.api"
 # Horizons id, display name (Russian UI), sampling step
 SPACECRAFT = [
     ("-170", "jwst", "Джеймс Уэбб (JWST)", "6h"),
+    ("-211", "roman", "Нэнси Грейс Роман (Roman)", "6h"),
     ("-680", "euclid", "Евклид (Euclid)", "6h"),
     ("-139479", "gaia", "Гайя (Gaia)", "6h"),
     ("-95", "tess", "TESS", "1h"),
@@ -225,11 +226,11 @@ SPACECRAFT = [
 SPACECRAFT_DAYS = {"2m": (-1, 4)}  # LEO: short window, dense samples
 
 
-def horizons_vectors(command: str, start: str, stop: str, step: str) -> list[list[float]] | str:
-    """Geocentric ecliptic J2000 positions (AU). Returns rows [jd, x, y, z] or an error text."""
+def horizons_vectors(command: str, start: str, stop: str, step: str, center: str = "500@399") -> list[list[float]] | str:
+    """Ecliptic J2000 positions (AU), geocentric by default. Returns rows [jd, x, y, z] or an error text."""
     text = get_json(HORIZONS, {
         "format": "json", "COMMAND": f"'{command}'", "EPHEM_TYPE": "VECTORS",
-        "CENTER": "'500@399'", "START_TIME": f"'{start}'", "STOP_TIME": f"'{stop}'",
+        "CENTER": f"'{center}'", "START_TIME": f"'{start}'", "STOP_TIME": f"'{stop}'",
         "STEP_SIZE": f"'{step}'", "REF_PLANE": "ECLIPTIC", "REF_SYSTEM": "J2000",
         "VEC_TABLE": "1", "OUT_UNITS": "AU-D", "CSV_FORMAT": "YES",
     })["result"]
@@ -240,6 +241,27 @@ def horizons_vectors(command: str, start: str, stop: str, step: str) -> list[lis
         parts = [p.strip() for p in line.split(",")]
         rows.append([float(parts[0]), float(parts[2]), float(parts[3]), float(parts[4])])
     return rows
+
+
+# probes leaving the Solar System: heliocentric path from launch, monthly samples
+DEEP_SPACE = [
+    ("-31", "voyager1", "Вояджер-1", "1977-09-06"),
+    ("-32", "voyager2", "Вояджер-2", "1977-08-21"),
+    ("-98", "newhorizons", "Новые горизонты", "2006-01-20"),
+]
+
+
+def fetch_deep_space() -> list[dict]:
+    print("Fetching deep-space probes from Horizons...")
+    out = []
+    for hid, key, name, start in DEEP_SPACE:
+        rows = horizons_vectors(hid, start, "2040-01-01", "30 d", center="500@10")
+        if isinstance(rows, str):
+            print(f"  {key}: no data")
+            continue
+        out.append({"id": key, "name": name, "samples": [[round(r[0], 3), *(round(v, 6) for v in r[1:])] for r in rows]})
+        print(f"  {key}: {len(rows)} samples, now ~{math.hypot(*rows[-1][1:]):.0f} AU in 2040")
+    return out
 
 
 def fetch_spacecraft(now: datetime) -> list[dict]:
@@ -478,6 +500,7 @@ def main() -> None:
     moons = fetch_moons(ref_jd)
     (OUT_DIR / "moons.json").write_text(json.dumps(moons, separators=(",", ":")), encoding="utf-8")
     spacecraft = fetch_spacecraft(now)
+    (OUT_DIR / "deep_space.json").write_text(json.dumps(fetch_deep_space(), separators=(",", ":")), encoding="utf-8")
     (OUT_DIR / "spacecraft.json").write_text(json.dumps(spacecraft, separators=(",", ":")), encoding="utf-8")
 
     (OUT_DIR / "neo.bin").write_bytes(records)

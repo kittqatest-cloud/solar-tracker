@@ -91,7 +91,15 @@
           <label><input type="checkbox" data-cls="ATE" checked /><span class="dot" style="--c:#e8935a"></span>Атоны<span class="hint">в основном внутри</span></label>
           <label><input type="checkbox" data-cls="IEO" checked /><span class="dot" style="--c:#b58be8"></span>Атиры<span class="hint">целиком внутри</span></label>
           <label><input type="checkbox" id="chk-pha" /><span class="dot" style="--c:#ef5b5b"></span>Только потенциально опасные</label>
-          <label><input type="checkbox" id="chk-ast" checked />Астероиды<span class="hint">выключи, чтобы лучше видеть звёзды</span></label>
+          <label><input type="checkbox" id="chk-ast" checked />Околоземные астероиды<span class="hint">выключи, чтобы лучше видеть звёзды</span></label>
+          <label><input type="checkbox" data-far="belt" checked /><span class="dot" style="--c:#9ea0ad"></span>Главный пояс астероидов</label>
+          <label><input type="checkbox" data-far="trojan" checked /><span class="dot" style="--c:#73e680"></span>Троянцы Юпитера</label>
+          <label><input type="checkbox" data-far="hilda" checked /><span class="dot" style="--c:#ff9e4d"></span>Хильды</label>
+          <label><input type="checkbox" data-far="centaur" checked /><span class="dot" style="--c:#cc99ff"></span>Кентавры</label>
+          <label><input type="checkbox" data-far="tno" checked /><span class="dot" style="--c:#73b3ff"></span>Пояс Койпера</label>
+          <label><input type="checkbox" id="chk-dust" checked />Пыль в поясах</label>
+          <label><input type="checkbox" id="chk-oort" checked />Облако Оорта</label>
+          <button id="btn-belt-full" class="belt-full">Загрузить весь пояс: 1,5 млн астероидов, 49 МБ</button>
           <label><input type="checkbox" id="chk-orbits" checked />Орбиты планет</label>
           <label><input type="checkbox" id="chk-grid" />Сетка расстояний</label>
           <label><input type="checkbox" id="chk-sky" checked />Звёздное небо</label>
@@ -112,6 +120,10 @@
             <button data-goto="saturn">Сатурн</button>
             <button data-goto="uranus">Уран</button>
             <button data-goto="neptune">Нептун</button>
+            <button data-goto="belt">Пояс астероидов</button>
+            <button data-goto="kuiper">Пояс Койпера</button>
+            <button data-goto="voyager1">Вояджер-1</button>
+            <button data-goto="oort">Облако Оорта</button>
           </div>
         </details>
 
@@ -177,6 +189,8 @@
             <button data-help="io">Показать: Ио у Юпитера</button></li>
           <li><b>Что за точки.</b> Цветные точки — астероиды, цвет показывает тип орбиты (легенда внизу слева). Мелкие белые неподвижные — звёзды. Выключи «Астероиды» в меню, чтобы лучше видеть небо.</li>
           <li><b>Камера.</b> В карточке: «Камера летит рядом» — объект замирает в кадре, «стоит на месте» — он пролетает мимо тебя. Светящийся хвост показывает, куда он движется.</li>
+          <li><b>Дальний космос.</b> Отдаляйся: пояс астероидов, троянцы Юпитера, пояс Койпера, «Вояджеры», которые вышли из Солнечной системы, и облако Оорта — до 100 000 а. е.
+            <button data-help="oort">Показать: облако Оорта</button></li>
           <li><b>Миссии.</b> Защити Землю: отправь зонды, как настоящий DART, и посмотри, промахнётся ли астероид. Ремонт Хаббла по шагам, места высадок на Луне, состав астероидов и миссии за их грунтом.
             <button data-help="defend">Показать: Защити Землю</button></li>
           <li><b>Честно о данных.</b> Источники: NASA JPL, Minor Planet Center, NASA CNEOS. Если что-то увеличено, чтобы было видно, или место условное, об этом написано на экране. Дата обновления каталога — вверху меню.</li>
@@ -206,8 +220,9 @@
             <div class="lg-row"><span class="dot" style="--c:#e8935a"></span>Атоны · пересекают, в основном внутри</div>
             <div class="lg-row"><span class="dot" style="--c:#b58be8"></span>Атиры · целиком внутри орбиты Земли</div>
             <div class="lg-row"><span class="dot" style="--c:#ef5b5b"></span>Потенциально опасные (крупные и близкие)</div>
+            <div class="lg-row"><span class="dot" style="--c:#9ea0ad"></span>Главный пояс · <span class="dot" style="--c:#73e680"></span>троянцы · <span class="dot" style="--c:#73b3ff"></span>пояс Койпера</div>
             <div class="lg-row"><span class="dot star"></span>Звёзды · мелкие белые, не двигаются</div>
-            <div class="lg-note">Чем крупнее точка, тем ярче (и обычно больше) астероид. Вблизи точки становятся камнями.</div>
+            <div class="lg-note">Пыль в поясах и облако Оорта нарисованы условно: облако Оорта никто не видел напрямую. Чем крупнее точка, тем ярче (и обычно больше) астероид. Вблизи точки становятся камнями.</div>
           </div>
         </div>
         <div id="readout"></div>

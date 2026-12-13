@@ -11,6 +11,7 @@ export const MODEL_FILES: Record<string, string> = {
   tess: "tess.glb",
   spitzer: "spitzer.glb",
   kepler: "kepler.glb",
+  roman: "roman.glb",
 };
 
 const cache = new Map<string, Promise<THREE.Group>>();

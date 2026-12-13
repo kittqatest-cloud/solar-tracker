@@ -3,9 +3,11 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { AsteroidCloud } from "./asteroids";
 import {
-  CLASS_TEXT, moonGeocentric, PLANET_FACTS, PLANET_GENITIVE, REAL_EVENTS, SATELLITES, SEARCH_ALIASES, spacecraftGeocentric, TELESCOPES,
+  CLASS_TEXT, DEEP_PROBES, FAR_GROUPS, moonGeocentric, PLANET_FACTS, PLANET_GENITIVE, REAL_EVENTS, SATELLITES, SEARCH_ALIASES, spacecraftGeocentric, TELESCOPES,
 } from "./bodies";
-import { type Approach, type Fireball, type ImpactObject, loadData, type MoonData, type VirtualImpactor } from "./data";
+import {
+  type Approach, type Fireball, type ImpactObject, loadBeltFull, loadData, loadFar, type MoonData, type VirtualImpactor,
+} from "./data";
 import { bestImpactDate, buildImpact, impactEffects, scenarioTrajectory, trackTrajectory, type Trajectory } from "./impact";
 import {
   asteroidMassKg, COMPOSITION, compGroup, deflect, type Deflection, HUBBLE_MISSIONS, type Landing, MOON_LANDINGS, SAMPLE_MISSIONS,
@@ -17,7 +19,8 @@ import {
 } from "./orbit";
 import { PLANETS, planetElements, planetPosition } from "./planets";
 import {
-  createMoon, createPlanet, createSatellite, createSky, createSun, eclipticToLatLon, latLonToEcliptic, type PlanetVisual, rockGeometry,
+  createDustDisk, createMoon, createOortCloud, createPlanet, createRing, createSatellite, createSky, createSun, eclipticToLatLon,
+  latLonToEcliptic, type PlanetVisual, rockGeometry,
 } from "./visuals";
 
 /** Planet-centred position of a moon (ecliptic AU) from Horizons osculating elements. */
@@ -147,7 +150,8 @@ const MAP_NAMES: Record<string, string> = {
   sun: "Sun", mercury: "Mercury", venus: "Venus", earth: "Earth", mars: "Mars", jupiter: "Jupiter",
   saturn: "Saturn", uranus: "Uranus", neptune: "Neptune", moon: "Moon",
   jwst: "James Webb", euclid: "Euclid", gaia: "Gaia", tess: "TESS", chandra: "Chandra",
-  hubble: "Hubble", spitzer: "Spitzer", kepler: "Kepler",
+  hubble: "Hubble", spitzer: "Spitzer", kepler: "Kepler", roman: "Roman",
+  voyager1: "Voyager 1", voyager2: "Voyager 2", newhorizons: "New Horizons",
 };
 
 function label(text: string, cls = ""): CSS2DObject {
@@ -205,6 +209,8 @@ type Selection =
   | { kind: "moon" }
   | { kind: "craft"; id: string }
   | { kind: "sat"; id: string }
+  | { kind: "far"; src: "outer" | "belt"; k: number }
+  | { kind: "probe"; id: string }
   | { kind: "asteroid"; k: number }
   | { kind: "approach"; ap: Approach };
 
@@ -236,12 +242,12 @@ async function main(): Promise<void> {
   container.appendChild(labels.domElement);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1e-10, 1e4);
+  const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1e-10, 1e7);
   camera.position.set(0, 2.6, 3.0);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.minDistance = 1e-9;
-  controls.maxDistance = 150;
+  controls.maxDistance = 300_000; // out to the Oort cloud
   controls.zoomSpeed = 1.4;
 
   const sky = createSky(data.stars);
@@ -339,6 +345,67 @@ async function main(): Promise<void> {
     satOrbits.push({ group: og, parent: m.parent });
   }
   const moonByID = new Map(data.moons.map((m) => [m.id, m]));
+
+  // ---------- far space: belts (loaded after start), dust, probes, Oort cloud ----------
+
+  const far: { outer: AsteroidCloud | null; belt: AsteroidCloud | null; outerNames: string[]; beltNames: string[]; beltFull: boolean } =
+    { outer: null, belt: null, outerNames: [], beltNames: [], beltFull: false };
+  const farOn: Record<string, boolean> = { belt: true, hilda: true, trojan: true, centaur: true, tno: true };
+  function applyFarFilter(): void {
+    far.outer?.setFilter({ APO: farOn.hilda, AMO: farOn.trojan, ATE: farOn.centaur, IEO: farOn.tno }, false);
+    if (far.belt) far.belt.points.visible = farOn.belt;
+  }
+  function makeFarCloud(elems: Float32Array, palette: number, size: number): AsteroidCloud {
+    const c = new AsteroidCloud(elems, 8, data.meta.refJd);
+    c.material.uniforms.uPalette.value = palette;
+    c.material.uniforms.uSizeScale.value = size;
+    scene.add(c.points);
+    return c;
+  }
+  void loadFar("outer").then((set) => {
+    if (!set) return;
+    far.outer = makeFarCloud(set.elems, 1, 0.8);
+    far.outerNames = set.names;
+    applyFarFilter();
+  });
+  void loadFar("belt").then((set) => {
+    if (!set || far.beltFull) return;
+    far.belt = makeFarCloud(set.elems, 2, 0.6);
+    far.beltNames = set.names;
+    applyFarFilter();
+  });
+
+  const beltDust = createDustDisk(2.1, 3.3, 0.06, 24000, 0xb9a98c, 0.22, 11);
+  const kuiperDust = createDustDisk(30, 50, 0.08, 26000, 0x8fb0d8, 0.18, 12);
+  const oort = createOortCloud(40000);
+  scene.add(beltDust, kuiperDust, oort);
+  const helio = createRing(120, 0x6f8fbf, 0.35);
+  scene.add(helio);
+  for (const [text, pos] of [["Main Belt", [2.75, 0, 0]], ["Kuiper Belt", [42, 0, 0]], ["Heliopause ~120 AU", [0, 0, -120]], ["Oort Cloud", [30000, 6000, 0]]] as [string, number[]][]) {
+    const l = label(text, "region");
+    l.position.set(pos[0], pos[1], pos[2]);
+    scene.add(l);
+  }
+
+  // probes leaving the Solar System
+  const probeByID = new Map(data.deepSpace.map((d) => [d.id, d]));
+  function probePosition(id: string, jd: number): Vec3 | null {
+    const s = probeByID.get(id)!.samples;
+    if (jd < s[0][0] || jd > s[s.length - 1][0]) return null;
+    let lo = 0, hi = s.length - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (s[mid][0] <= jd) lo = mid; else hi = mid; }
+    const t = (jd - s[lo][0]) / (s[hi][0] - s[lo][0]);
+    return [0, 1, 2].map((i) => s[lo][i + 1] + (s[hi][i + 1] - s[lo][i + 1]) * t) as Vec3;
+  }
+  for (const d of data.deepSpace) {
+    const group = new THREE.Group();
+    const m = marker(diamondTex, 0xf5a524, 0.014);
+    const l = label(MAP_NAMES[d.id] ?? d.name, "craft");
+    group.add(m, l);
+    scene.add(group);
+    scene.add(orbitLine(d.samples.map((r) => [r[1], r[2], r[3]] as Vec3), 0xf5a524, 0.35));
+    bodies.push({ sel: { kind: "probe", id: d.id }, name: d.name, radius: 0, group, marker: m, label: l, parent: null });
+  }
   const planetBody = new Map(bodies.filter((b) => b.sel.kind === "planet").map((b) => [(b.sel as { id: string }).id, b]));
 
   // Space telescopes; the 3D model is attached when the camera comes close
@@ -425,6 +492,8 @@ async function main(): Promise<void> {
         return g ? add(earthPos(jd), g) : null;
       }
       case "asteroid": return cloud.position(sel.k, jd);
+      case "far": return (sel.src === "outer" ? far.outer : far.belt)?.position(sel.k, jd) ?? null;
+      case "probe": return probePosition(sel.id, jd);
       case "sat": {
         const m = moonByID.get(sel.id)!;
         return add(planetPosition(PLANETS.find((p) => p.id === m.parent)!, jd), satOffset(m, jd));
@@ -451,6 +520,8 @@ async function main(): Promise<void> {
       }
       case "moon": return MOON_RADIUS * 6;
       case "sat": return Math.max((moonByID.get(sel.id)!.radiusKm / AU_KM) * 6, 3e-7);
+      case "far": return Math.max(0.03, ((sel.src === "outer" ? far.outer : far.belt)?.elements(sel.k).a ?? 3) * 0.02);
+      case "probe": return 3;
       case "craft": {
         const g = spacecraftGeocentric(data.spacecraft.find((s) => s.id === sel.id)!, state.jd);
         const d = g ? Math.hypot(...g) : 0.01;
@@ -530,6 +601,7 @@ async function main(): Promise<void> {
     switch (sel.kind) {
       case "asteroid": return data.info.name[sel.k];
       case "approach": return sel.ap.name;
+      case "far": return (sel.src === "outer" ? far.outerNames : far.beltNames)[sel.k] ?? `Астероид пояса №${sel.k + 1}`;
       default: return bodies.find((b) => sameSel(b.sel, sel))?.name ?? "";
     }
   }
@@ -643,6 +715,32 @@ async function main(): Promise<void> {
       }
       html += row("Положения", "NASA JPL Horizons");
       html += `</table><div class="actions">${flyButton}${camButton()}</div>`;
+    } else if (sel.kind === "far") {
+      const c = (sel.src === "outer" ? far.outer : far.belt)!;
+      const el = c.elements(sel.k);
+      const code = c.classCode(sel.k);
+      const grp = sel.src === "belt" ? "belt" : (["hilda", "trojan", "centaur", "tno"][code] ?? "tno");
+      const info = FAR_GROUPS[grp];
+      const years = periodDays(el.a) / 365.25;
+      html += `<div class="kind">${escapeHtml(info.name)}</div><h2>${escapeHtml(nameOf(sel))}</h2>`;
+      html += `<div class="tiles">${tile("От Земли", shortDistance(sel), "tile-earth")}${tile("Размер", sizeText(null, c.h(sel.k), true))}${tile("Год на нём", years < 100 ? fmtYears(years).replace(" года", " г.") : `${nf(0).format(years)} лет`)}</div>`;
+      html += `<p>${escapeHtml(info.text)}</p><table><tbody id="live">${liveRows(sel, false)}</tbody>`;
+      html += row("Большая полуось", `${nf(3).format(el.a)} а. е.`);
+      html += row("Ближе всего к Солнцу", `${nf(2).format(el.a * (1 - el.e))} а. е.`);
+      html += row("Дальше всего от Солнца", `${nf(2).format(el.a * (1 + el.e))} а. е.`);
+      html += row("Наклон орбиты", `${nf(1).format((el.i * 180) / Math.PI)}°`);
+      html += row("Абсолютная величина H", nf(1).format(c.h(sel.k)));
+      html += row("Орбита", "Minor Planet Center");
+      html += `</table><div class="actions">${flyButton}${camButton()}</div>`;
+    } else if (sel.kind === "probe") {
+      const info = DEEP_PROBES[sel.id];
+      const p = positionOf(sel, state.jd);
+      const r = p ? Math.hypot(...p) : 0;
+      html += `<div class="kind">Межпланетный зонд · NASA</div><h2>${escapeHtml(nameOf(sel))}</h2>`;
+      html += `<div class="tiles">${tile("От Солнца", p ? `${nf(1).format(r)} а. е.` : "—")}${tile("Сигнал идёт", p ? `${nf(1).format((r * 499) / 3600)} ч` : "—")}${tile("Запуск", info ? info.launch.slice(-4) : "—")}</div>`;
+      if (info) html += `<p>${escapeHtml(info.text)}</p>`;
+      html += `<table><tbody id="live">${liveRows(sel, false)}</tbody>${row("Траектория", "NASA JPL Horizons")}</table>`;
+      html += `<div class="actions">${flyButton}${camButton()}</div>`;
     } else if (sel.kind === "sat") {
       const m = moonByID.get(sel.id)!;
       const info = SATELLITES[sel.id];
@@ -800,8 +898,16 @@ async function main(): Promise<void> {
       centerOn(best.sel);
       return;
     }
-    const k = cloud.pick(state.jd, camera, nx, ny, w, h, 12 * touch);
-    const picked: Selection | null = k >= 0 ? { kind: "asteroid", k } : null;
+    const k = cloud.points.visible ? cloud.pick(state.jd, camera, nx, ny, w, h, 12 * touch) : -1;
+    let picked: Selection | null = k >= 0 ? { kind: "asteroid", k } : null;
+    if (!picked && far.outer) {
+      const ko = far.outer.pick(state.jd, camera, nx, ny, w, h, 10 * touch);
+      if (ko >= 0) picked = { kind: "far", src: "outer", k: ko };
+    }
+    if (!picked && far.belt && far.belt.points.visible) {
+      const kb = far.belt.pick(state.jd, camera, nx, ny, w, h, 8 * touch);
+      if (kb >= 0) picked = { kind: "far", src: "belt", k: kb };
+    }
     select(picked);
     if (picked) centerOn(picked);
   });
@@ -827,6 +933,34 @@ async function main(): Promise<void> {
     });
   });
   phaBox.addEventListener("change", updateFilter);
+  document.querySelectorAll<HTMLInputElement>("input[data-far]").forEach((box) => box.addEventListener("change", () => {
+    farOn[box.dataset.far!] = box.checked;
+    applyFarFilter();
+  }));
+  $<HTMLInputElement>("#chk-dust").addEventListener("change", (e) => {
+    beltDust.visible = kuiperDust.visible = (e.target as HTMLInputElement).checked;
+  });
+  $<HTMLInputElement>("#chk-oort").addEventListener("change", (e) => {
+    oort.visible = (e.target as HTMLInputElement).checked;
+  });
+  $("#btn-belt-full").addEventListener("click", async () => {
+    const btn = $<HTMLButtonElement>("#btn-belt-full");
+    if (far.beltFull) return;
+    btn.disabled = true;
+    try {
+      const elems = await loadBeltFull((share) => (btn.textContent = `Загружаю весь пояс… ${Math.round(share * 100)} %`));
+      if (far.belt) scene.remove(far.belt.points);
+      if (state.selection?.kind === "far" && state.selection.src === "belt") select(null);
+      far.belt = makeFarCloud(elems, 2, 0.45);
+      far.beltNames = [];
+      far.beltFull = true;
+      applyFarFilter();
+      btn.textContent = `Весь пояс: ${nf(0).format(far.belt.count)} астероидов`;
+    } catch {
+      btn.disabled = false;
+      btn.textContent = "Не удалось загрузить — попробовать ещё раз";
+    }
+  });
   $<HTMLInputElement>("#chk-ast").addEventListener("change", (e) => {
     cloud.points.visible = (e.target as HTMLInputElement).checked;
   });
@@ -879,9 +1013,16 @@ async function main(): Promise<void> {
     b.addEventListener("click", () => {
       const id = b.dataset.goto!;
       closeMobilePanel();
-      if (id === "overview") {
+      const regions: Record<string, number> = { overview: 4.2, belt: 7, kuiper: 110, oort: 260_000 };
+      if (regions[id]) {
         select(null);
-        flyTo({ kind: "sun" }, 4.2);
+        flyTo({ kind: "sun" }, regions[id]);
+        return;
+      }
+      if (id === "voyager1") {
+        const sel: Selection = { kind: "probe", id: "voyager1" };
+        select(sel);
+        flyTo(sel);
         return;
       }
       const sel: Selection = id === "sun" ? { kind: "sun" } : id === "moon" ? { kind: "moon" } : { kind: "planet", id };
@@ -919,7 +1060,27 @@ async function main(): Promise<void> {
       });
       results.appendChild(b);
     }
-    if (!hits.length) results.innerHTML = '<div class="muted small">Ничего не найдено</div>';
+    // the belt and the outer Solar System (Ceres, Pluto, Eris…)
+    const farHits: { src: "outer" | "belt"; k: number }[] = [];
+    for (const [src, names] of [["outer", far.outerNames], ["belt", far.beltNames]] as ["outer" | "belt", string[]][]) {
+      for (let k = 0; k < names.length && hits.length + farHits.length < 8; k++) {
+        if (names[k].toLowerCase().includes(q)) farHits.push({ src, k });
+      }
+    }
+    for (const f of farHits) {
+      const b = document.createElement("button");
+      b.textContent = (f.src === "outer" ? far.outerNames : far.beltNames)[f.k];
+      b.addEventListener("click", () => {
+        const sel: Selection = { kind: "far", src: f.src, k: f.k };
+        select(sel);
+        flyTo(sel);
+        results.innerHTML = "";
+        searchBox.value = "";
+        closeMobilePanel();
+      });
+      results.appendChild(b);
+    }
+    if (!hits.length && !farHits.length) results.innerHTML = '<div class="muted small">Ничего не найдено</div>';
   });
 
   // close approaches
@@ -1019,7 +1180,7 @@ async function main(): Promise<void> {
   // ---------- HUD: scale bar & readout ----------
 
   const NICE_KM = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1e3, 2e3, 5e3, 1e4, 2e4, 5e4, 1e5, 2e5, 5e5, 1e6, 2e6, 5e6, 1e7, 2e7, 5e7];
-  const NICE_AU = [0.5, 1, 2, 5, 10, 20, 50];
+  const NICE_AU = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000, 20_000, 50_000, 100_000];
   function updateHud(): void {
     const dist = camera.position.distanceTo(controls.target);
     const auPerPx = (2 * dist * Math.tan((camera.fov * Math.PI) / 360)) / window.innerHeight;
@@ -1033,7 +1194,7 @@ async function main(): Promise<void> {
     } else {
       const v = NICE_AU.reduce((a, b) => (b <= target ? b : a), NICE_AU[0]);
       au = v;
-      text = `${nf(1).format(v)} а. е.`;
+      text = v >= 63_241 ? `${nf(1).format(v / 63_241)} св. года` : `${nf(1).format(v)} а. е.`;
     }
     $("#scalebar-line").style.width = `${Math.round(au / auPerPx)}px`;
     $("#scalebar-text").textContent = text;
@@ -1574,6 +1735,9 @@ async function main(): Promise<void> {
         const k = data.info.pdes.indexOf("101955");
         const imp = impactByDes.get("101955");
         if (k >= 0 && imp?.vis.length) startScenario({ k, target: "earth", vi: imp.vis[0], imp });
+      } else if (what === "oort") {
+        select(null);
+        flyTo({ kind: "sun" }, 260_000);
       } else if (what === "defend") {
         openMission("defend");
       } else if (what === "hubble") {
@@ -1797,6 +1961,11 @@ async function main(): Promise<void> {
     }
     const jd = state.jd;
     cloud.setTime(jd);
+    far.outer?.setTime(jd);
+    far.belt?.setTime(jd);
+    const yearsFromJ2000 = (jd - 2_451_545) / 365.25;
+    beltDust.rotation.y = (yearsFromJ2000 / 4.6) * Math.PI * 2;
+    kuiperDust.rotation.y = (yearsFromJ2000 / 280) * Math.PI * 2;
     sun.update(jd, now / 1000);
 
     // bodies

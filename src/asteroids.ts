@@ -15,6 +15,7 @@ uniform float uPhaOnly;
 uniform float uPixelRatio;
 uniform float uSizeScale;
 uniform float uCompMode; // 1: colour by composition instead of orbit class
+uniform float uPalette;  // 0 near-Earth classes, 1 outer groups, 2 main belt
 varying vec3 vColor;
 varying vec3 vSunV;   // view-space direction to the Sun
 varying float vSize;  // point size in pixels
@@ -62,7 +63,15 @@ void main() {
          : cls < 2.5 ? vec3(1.0, 0.6, 0.3)
          : vec3(0.85, 0.55, 1.0);
   vColor = pha > 0.5 ? vec3(1.0, 0.28, 0.28) : c;
-  if (uCompMode > 0.5) {
+  if (uPalette > 1.5) {
+    vColor = vec3(0.62, 0.63, 0.68); // main belt
+  } else if (uPalette > 0.5) {
+    vColor = cls < 0.5 ? vec3(1.0, 0.62, 0.3)   // Hildas
+           : cls < 1.5 ? vec3(0.45, 0.9, 0.5)   // Jupiter Trojans
+           : cls < 2.5 ? vec3(0.8, 0.6, 1.0)    // Centaurs
+           : vec3(0.45, 0.7, 1.0);              // Kuiper belt and beyond
+  }
+  if (uCompMode > 0.5 && uPalette < 0.5) {
     vColor = aComp < 0.5 ? vec3(0.22)
            : aComp < 1.5 ? vec3(0.45, 0.55, 0.75)
            : aComp < 2.5 ? vec3(0.85, 0.7, 0.45)
@@ -156,6 +165,7 @@ export class AsteroidCloud {
         uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
         uSizeScale: { value: 1 },
         uCompMode: { value: 0 },
+        uPalette: { value: 0 },
       },
       transparent: true,
       depthWrite: false,
