@@ -1360,6 +1360,69 @@ async function main(): Promise<void> {
   }
   if (!impactList.children.length) impactList.innerHTML = '<li class="secondary">Нет данных</li>';
 
+  // ---------- help: what you can do here ----------
+
+  const help = $("#help");
+  const openHelp = () => (help.hidden = false);
+  const closeHelp = () => {
+    help.hidden = true;
+    localStorage.setItem("helpSeen", "1");
+  };
+  $("#help-open").addEventListener("click", openHelp);
+  $("#help-open-2").addEventListener("click", openHelp);
+  $("#help-close").addEventListener("click", closeHelp);
+  $("#help-done").addEventListener("click", closeHelp);
+  help.addEventListener("click", (e) => {
+    if (e.target === help) closeHelp();
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !help.hidden) closeHelp();
+  });
+  help.querySelectorAll<HTMLButtonElement>("[data-help]").forEach((b) => {
+    b.addEventListener("click", () => {
+      closeHelp();
+      closeMobilePanel();
+      stopPlayback();
+      const what = b.dataset.help!;
+      if (what === "speed") {
+        overviewView();
+        setSpeed(1);
+      } else if (what === "earth") {
+        const sel: Selection = { kind: "planet", id: "earth" };
+        select(sel);
+        flyTo(sel);
+      } else if (what === "apophis") {
+        const k = data.info.pdes.indexOf("99942");
+        if (k >= 0) {
+          select({ kind: "asteroid", k });
+          flyTo({ kind: "asteroid", k });
+        }
+      } else if (what === "approach") {
+        const items = [...document.querySelectorAll<HTMLElement>("#approaches li")];
+        const ap = [...data.approaches].sort((a, b2) => a.dist - b2.dist)[0];
+        const idx = ap ? data.approaches.indexOf(ap) : -1;
+        if (idx >= 0) items[idx]?.click();
+      } else if (what === "bennu") {
+        const k = data.info.pdes.indexOf("101955");
+        const imp = impactByDes.get("101955");
+        if (k >= 0 && imp?.vis.length) startScenario({ k, target: "earth", vi: imp.vis[0], imp });
+      } else if (what === "hubble") {
+        const sel: Selection = { kind: "craft", id: "hubble" };
+        select(sel);
+        flyTo(sel);
+      } else if (what === "io") {
+        const sel: Selection = { kind: "sat", id: "io" };
+        select(sel);
+        flyTo(sel);
+      }
+    });
+  });
+  function overviewView(): void {
+    select(null);
+    flyTo({ kind: "sun" }, 4.2);
+  }
+  if (!localStorage.getItem("helpSeen")) openHelp();
+
   // ---------- frame loop ----------
 
   const tmpV = new THREE.Vector3();
