@@ -54,7 +54,7 @@ def http_get(url: str, params: dict | None = None) -> bytes:
     for attempt in range(6):
         time.sleep(0.6)
         try:
-            with urllib.request.urlopen(req, timeout=180) as resp:
+            with urllib.request.urlopen(req, timeout=90) as resp:
                 return resp.read()
         except urllib.error.HTTPError as exc:
             if attempt == 5 or exc.code in (403, 404):  # refusals do not get better by asking again
@@ -66,8 +66,9 @@ def http_get(url: str, params: dict | None = None) -> bytes:
         except Exception as exc:  # noqa: BLE001
             if attempt == 5:
                 raise
-            print(f"  retry after error: {exc}", file=sys.stderr)
-            time.sleep(3)
+            wait = 20 * (attempt + 1)  # a timeout or reset usually means the server is struggling
+            print(f"  retry in {wait}s after error: {exc}", file=sys.stderr)
+            time.sleep(wait)
     raise RuntimeError("unreachable")
 
 

@@ -32,9 +32,12 @@ jobs:
       - run: pip install numpy pillow
       - run: npm ci
       - name: Download data (MPC, NASA JPL, CNEOS)
+        env:
+          LIVE_SITE: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+        # if a source is down, keep yesterday's files from the live site rather than fail the build
         run: |
-          python data/fetch_data.py
-          python data/fetch_far.py
+          python data/fetch_data.py || python data/restore_live.py "$LIVE_SITE" near
+          python data/fetch_far.py || python data/restore_live.py "$LIVE_SITE" far
           python data/make_sky.py
           python data/make_fixtures.py
       - run: npm test

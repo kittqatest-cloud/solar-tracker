@@ -1,4 +1,6 @@
-// Start screen: the Milky Way turning slowly, with "You are here" at the Solar System.
+// Start screen: from the Local Group (Andromeda, Triangulum, the Magellanic Clouds) the camera
+// closes in on the Milky Way, which then turns slowly with "You are here" at the Solar System.
+// Neighbours sit at their real directions and distances (galactic l, b, d from the Sun).
 // The galaxy is a schematic after the published structure (a barred spiral about 100,000
 // light-years across, the Sun ~26,000 ly from the centre in the Orion Spur), not a photo.
 import * as THREE from "three";
@@ -19,7 +21,7 @@ function glowTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c);
 }
 
-function buildGalaxy(): { group: THREE.Group; sun: THREE.Vector3 } {
+function buildGalaxy(): { group: THREE.Group; sun: THREE.Vector3; neighbours: Neighbour[] } {
   const rand = mulberry32(2026);
   const group = new THREE.Group();
   // the painted disc (data/make_galaxy.py): 110,000 ly edge to edge, units here are 1,000 ly
@@ -43,9 +45,11 @@ function buildGalaxy(): { group: THREE.Group; sun: THREE.Vector3 } {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
-  group.add(new THREE.Points(geo, new THREE.PointsMaterial({
+  const discStars = new THREE.PointsMaterial({
     size: 0.18, map: glowTexture(), vertexColors: true, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending,
-  })));
+  });
+  fading.push({ mat: discStars, centre: new THREE.Vector3(), size: 100, base: 0.8 });
+  group.add(new THREE.Points(geo, discStars));
   // a soft glow over the bar and bulge
   const core = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffdcae, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }));
   core.scale.set(22, 22, 1);
@@ -53,7 +57,106 @@ function buildGalaxy(): { group: THREE.Group; sun: THREE.Vector3 } {
   // the Sun: ~26,000 ly from the centre, in the Orion Spur between two arms
   const sunAngle = 4.1;
   const sun = new THREE.Vector3(26 * Math.cos(sunAngle), 0, 26 * Math.sin(sunAngle));
-  return { group, sun };
+  const neighbours = buildNeighbours(group, sun, tex, rand);
+  return { group, sun, neighbours };
+}
+
+export interface Neighbour { name: string; sub: string; pos: THREE.Vector3 }
+
+/** Star layers that fade with camera distance: far away they would pile up into a white blob. */
+const fading: { mat: THREE.PointsMaterial; centre: THREE.Vector3; size: number; base: number }[] = [];
+
+/** Galactic (l, b in degrees, d in kly) seen from the Sun -> position in the intro frame. */
+function galactic(sun: THREE.Vector3, l: number, b: number, d: number): THREE.Vector3 {
+  const up = new THREE.Vector3(0, 1, 0);
+  const ex = sun.clone().negate().normalize(); // toward the galactic centre
+  const ey = new THREE.Vector3().crossVectors(up, ex).normalize(); // toward l = 90°
+  const L = THREE.MathUtils.degToRad(l), B = THREE.MathUtils.degToRad(b);
+  return sun.clone()
+    .addScaledVector(ex, d * Math.cos(B) * Math.cos(L))
+    .addScaledVector(ey, d * Math.cos(B) * Math.sin(L))
+    .addScaledVector(up, d * Math.sin(B));
+}
+
+function buildNeighbours(group: THREE.Group, sun: THREE.Vector3, tex: THREE.Texture, rand: () => number): Neighbour[] {
+  const glow = glowTexture();
+  const spiral = (pos: THREE.Vector3, size: number, tilt: number, spin: number, color: number) => {
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(size, size),
+      new THREE.MeshBasicMaterial({ map: tex, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+    );
+    m.position.copy(pos);
+    m.lookAt(sun); // face the Sun, then tilt to the known inclination
+    m.rotateZ(spin);
+    m.rotateX(THREE.MathUtils.degToRad(tilt));
+    group.add(m);
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending }));
+    halo.position.copy(pos);
+    halo.scale.set(size * 0.35, size * 0.35, 1);
+    group.add(halo);
+  };
+  // an irregular dwarf: a lumpy cloud of stars with pink star-forming knots
+  const cloud = (pos: THREE.Vector3, size: number, n: number, knot: THREE.Vector3 | null) => {
+    const p: number[] = [], c: number[] = [];
+    const lumps = Array.from({ length: 7 }, () => new THREE.Vector3(rand() - 0.5, (rand() - 0.5) * 0.4, rand() - 0.5).multiplyScalar(size * 0.6));
+    for (let k = 0; k < n; k++) {
+      const base = rand() < 0.45 ? new THREE.Vector3((rand() - 0.5) * size * 0.7, 0, (rand() - 0.5) * size * 0.16) : lumps[Math.floor(rand() * lumps.length)];
+      const g = () => (rand() + rand() + rand() - 1.5) * size * 0.18;
+      p.push(pos.x + base.x + g(), pos.y + base.y + g() * 0.5, pos.z + base.z + g());
+      const pink = rand() < 0.05;
+      c.push(pink ? 1 : 0.8, pink ? 0.6 : 0.86, pink ? 0.75 : 1);
+    }
+    if (knot) for (let k = 0; k < 150; k++) {
+      const g = () => (rand() - 0.5) * size * 0.06;
+      p.push(knot.x + g(), knot.y + g(), knot.z + g());
+      c.push(1, 0.55, 0.7);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(c, 3));
+    const mat = new THREE.PointsMaterial({
+      size: size * 0.045, map: glow, vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    fading.push({ mat, centre: pos.clone(), size, base: 0.85 });
+    group.add(new THREE.Points(geo, mat));
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: 0xcfdcff, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending }));
+    halo.position.copy(pos);
+    halo.scale.set(size * 1.1, size * 0.6, 1);
+    group.add(halo);
+  };
+  const m31 = galactic(sun, 121.2, -21.6, 2540);
+  const m33 = galactic(sun, 133.6, -31.3, 2730);
+  const lmc = galactic(sun, 280.5, -32.9, 163);
+  const smc = galactic(sun, 302.8, -44.3, 203);
+  spiral(m31, 220, 77, 0.6, 0xffe9d0);
+  spiral(m33, 60, 55, 1.9, 0xd8e2ff);
+  cloud(lmc, 14, 4000, lmc.clone().add(new THREE.Vector3(2.5, 0.3, 1.5)));
+  cloud(smc, 7, 2000, null);
+
+  // far background: faint stars and a scatter of distant galaxies
+  const bp: number[] = [];
+  for (let k = 0; k < 2500; k++) {
+    const v = new THREE.Vector3(rand() * 2 - 1, rand() * 2 - 1, rand() * 2 - 1).normalize().multiplyScalar(12000 + rand() * 3000);
+    bp.push(v.x, v.y, v.z);
+  }
+  const bg = new THREE.BufferGeometry();
+  bg.setAttribute("position", new THREE.Float32BufferAttribute(bp, 3));
+  group.add(new THREE.Points(bg, new THREE.PointsMaterial({ size: 1.3, sizeAttenuation: false, color: 0x9aa3b0, transparent: true, opacity: 0.7, depthWrite: false })));
+  for (let k = 0; k < 40; k++) {
+    const v = new THREE.Vector3(rand() * 2 - 1, rand() * 2 - 1, rand() * 2 - 1).normalize().multiplyScalar(9000 + rand() * 4000);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: rand() < 0.5 ? 0xffe2c0 : 0xc8d6ff, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }));
+    sp.position.copy(v);
+    const sz = 60 + rand() * 120;
+    sp.scale.set(sz, sz * (0.3 + rand() * 0.7), 1);
+    group.add(sp);
+  }
+  return [
+    { name: "Milky Way", sub: "our galaxy", pos: new THREE.Vector3(0, 0, 0) },
+    { name: "Andromeda Galaxy", sub: "M31 · 2.5 million ly", pos: m31 },
+    { name: "Triangulum Galaxy", sub: "M33 · 2.7 million ly", pos: m33 },
+    { name: "Large Magellanic Cloud", sub: "163,000 ly", pos: lmc },
+    { name: "Small Magellanic Cloud", sub: "200,000 ly", pos: smc },
+  ];
 }
 
 /** Shows the start screen; resolves when the user starts the simulation. */
@@ -69,9 +172,10 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
           <button id="intro-start">Начать симуляцию</button>
           <button id="intro-help" class="ghost">Как пользоваться</button>
         </div>
-        <div class="intro-note">Галактика нарисована схематично: мы видим её изнутри и знаем форму по наблюдениям.</div>
+        <div class="intro-note">Галактики нарисованы схематично; направления и расстояния до соседей настоящие.</div>
       </div>
       <div id="intro-dist"><b id="intro-ly">—</b><span>light-years from the Sun</span></div>
+      <div id="intro-labels"></div>
       <div id="intro-here"><span class="ring"></span><b>Sun</b><span>You are here</span></div>`;
     root.appendChild(wrap);
     const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -79,11 +183,35 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
     renderer.setSize(window.innerWidth, window.innerHeight);
     wrap.prepend(renderer.domElement);
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 1000);
-    camera.position.set(0, 58, 70);
-    camera.lookAt(0, -14, 0); // the galaxy sits in the upper part, text below
-    const { group, sun } = buildGalaxy();
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 40000);
+    // resting pose: the galaxy sits in the upper part, text below
+    const restPos = new THREE.Vector3(0, 58, 70);
+    const restLook = new THREE.Vector3(0, -14, 0);
+    const { group, sun, neighbours } = buildGalaxy();
     scene.add(group);
+    // opening shot: out in the Local Group, behind the Milky Way as seen from Andromeda,
+    // so both galaxies and the Magellanic Clouds are in frame
+    const m31 = neighbours[1].pos;
+    const side = new THREE.Vector3().crossVectors(m31, new THREE.Vector3(0, 1, 0)).normalize();
+    const openPos = m31.clone().multiplyScalar(0.72).addScaledVector(side, 420).add(new THREE.Vector3(0, 380, 0));
+    const openLook = m31.clone().multiplyScalar(0.45);
+    const OPEN_MS = 9000;
+    camera.position.copy(openPos);
+    camera.lookAt(openLook);
+    const labelBox = wrap.querySelector<HTMLElement>("#intro-labels")!;
+    const labels = neighbours.map((n) => {
+      const el = document.createElement("div");
+      el.className = "intro-gal";
+      el.innerHTML = `<b>${n.name}</b><span>${n.sub}</span>`;
+      labelBox.appendChild(el);
+      return el;
+    });
+    const textEl = wrap.querySelector<HTMLElement>(".intro-text")!;
+    textEl.style.opacity = "0";
+    const tmp = new THREE.Vector3();
+    const look = new THREE.Vector3();
+    let t0: number | null = null;
+    let restSince = 0;
     const here = wrap.querySelector<HTMLElement>("#intro-here")!;
     const lyEl = wrap.querySelector<HTMLElement>("#intro-ly")!;
     const onResize = () => {
@@ -98,7 +226,23 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
     const v = new THREE.Vector3();
     const startPos = camera.position.clone();
     const loop = (now: number) => {
-      if (!leaving) group.rotation.y = -now / 60000; // a slow turn
+      if (t0 === null) t0 = now;
+      const op = Math.min(1, (now - t0) / OPEN_MS);
+      if (!leaving && op < 1) {
+        // the approach: distance shrinks logarithmically, direction and aim blend to the resting pose
+        const e = op < 0.5 ? 4 * op * op * op : 1 - (-2 * op + 2) ** 3 / 2;
+        const d = Math.exp(Math.log(openPos.length()) + (Math.log(restPos.length()) - Math.log(openPos.length())) * e);
+        tmp.copy(openPos).normalize().lerp(restPos.clone().normalize(), e).normalize();
+        camera.position.copy(tmp).multiplyScalar(d);
+        look.lerpVectors(openLook, restLook, Math.min(1, e * 1.15));
+        camera.lookAt(look);
+        restSince = now;
+      } else if (!leaving) {
+        if (camera.position.distanceTo(restPos) > 1e-6) { camera.position.copy(restPos); camera.lookAt(restLook); }
+        group.rotation.y = -(now - restSince) / 60000; // a slow turn
+      }
+      textEl.style.opacity = leaving ? "0" : String(Math.max(0, Math.min(1, (op - 0.75) / 0.2)));
+      here.style.opacity = leaving ? "0" : String(Math.max(0, Math.min(1, (op - 0.85) / 0.15)));
       if (leaving) {
         // fly toward the Sun, then fade out
         const t = Math.min(1, (now - leaving.t0) / 3200);
@@ -121,10 +265,23 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
           return;
         }
       }
+      for (const f of fading) {
+        const dist = camera.position.distanceTo(tmp.copy(f.centre).applyMatrix4(group.matrixWorld));
+        f.mat.opacity = f.base * Math.max(0, Math.min(1, (f.size * 8 - dist) / (f.size * 5)));
+      }
       renderer.render(scene, camera);
       const sunWorld = sun.clone().applyMatrix4(group.matrixWorld);
       const ly = camera.position.distanceTo(sunWorld) * 1000;
       lyEl.textContent = ly >= 1 ? Math.round(ly).toLocaleString("ru-RU") : ly.toLocaleString("ru-RU", { maximumSignificantDigits: 2 });
+      v.copy(sun).applyMatrix4(group.matrixWorld).project(camera);
+      neighbours.forEach((n, i) => {
+        v.copy(n.pos).applyMatrix4(group.matrixWorld).project(camera);
+        const on = v.z < 1 && Math.abs(v.x) < 0.92 && v.y < 0.8 && v.y > -0.92;
+        // the Milky Way label only while we are still outside it
+        const fade = i === 0 ? 1 - Math.max(0, Math.min(1, (op - 0.55) / 0.2)) : 1;
+        labels[i].style.opacity = on && !leaving ? String(fade) : "0";
+        labels[i].style.transform = `translate(${((v.x + 1) / 2) * window.innerWidth}px, ${((1 - v.y) / 2) * window.innerHeight}px)`;
+      });
       v.copy(sun).applyMatrix4(group.matrixWorld).project(camera);
       here.style.transform = `translate(${((v.x + 1) / 2) * window.innerWidth}px, ${((1 - v.y) / 2) * window.innerHeight}px)`;
       frame = requestAnimationFrame(loop);
