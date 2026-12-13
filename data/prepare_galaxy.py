@@ -7,7 +7,7 @@ about 0.19 of the image width away from it.
 
 Changes: scaled to 3072 px, colour saturation and contrast raised a little, stars sharpened, the
 over-exposed core compressed and nudged toward white, a soft fade at the edge.
-Output: public/textures/galaxy.jpg
+Output: public/textures/galaxy.jpg (and galaxy_2k.jpg for phones and tablets)
 Run:    python -I data/prepare_galaxy.py [path to the downloaded 5000 px jpg]
 """
 
@@ -57,7 +57,10 @@ def main() -> None:
     r = np.hypot(x - SIZE / 2, y - SIZE / 2) / (SIZE / 2)
     a *= np.clip((1.0 - r) / 0.12, 0, 1)[..., None]
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(a.astype(np.uint8)).save(OUT, quality=84)
+    final = Image.fromarray(a.astype(np.uint8))
+    final.save(OUT, quality=84)
+    # phones and tablets: a lighter copy, so the start screen fits in their graphics memory
+    final.resize((2048, 2048), Image.LANCZOS).save(OUT.with_name("galaxy_2k.jpg"), quality=84)
     print(f"wrote {OUT} ({OUT.stat().st_size // 1024} KB)")
 
 

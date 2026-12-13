@@ -10,8 +10,9 @@ import { BANG_S, createBigBang } from "./bigbang";
 export type IntroChoice = "start" | "help";
 
 let markBangOver: () => void = () => {};
-/** Resolves once the opening flight has arrived (or the user skips or starts): the app starts its
- *  heavy loading then, so the explosion and the flight are not starved of frames on a slow phone. */
+/** Resolves when the user starts (or skips the opening): only then does the app start its heavy
+ *  loading, so the intro has the device to itself. On phones the app's loading while the galaxy
+ *  was on screen made the browser drop the intro's graphics. */
 export const bangOver = new Promise<void>((resolve) => { markBangOver = resolve; });
 
 function glowTexture(): THREE.CanvasTexture {
@@ -48,22 +49,24 @@ function volumeFromMap(img: CanvasImageSource, rand: () => number): THREE.Points
     const o = (iy * N + ix) * 4;
     const lum = (px[o] + px[o + 1] + px[o + 2]) / 765;
     if (rand() > lum * lum * 1.6) continue; // brighter parts of the map get more stars
+    const rc = Math.hypot(((ix + 0.5) / N - 0.5) * GALAXY_SIZE, ((iy + 0.5) / N - 0.5) * GALAXY_SIZE);
+    if (rand() < 0.75 * Math.exp(-((rc / 7) ** 2))) continue; // but not a pile-up in the bright core
     const x = ((ix + rand()) / N - 0.5) * GALAXY_SIZE;
     const z = ((iy + rand()) / N - 0.5) * GALAXY_SIZE;
     const r = Math.hypot(x, z);
     const h = 0.45 + 3.2 * Math.exp(-((r / 5.5) ** 2)); // half-thickness, thousand ly
     pos.push(x, gauss() * h, z);
-    const k = 1.25;
+    const k = 1.25 - 0.45 * Math.exp(-((r / 8) ** 2)); // dimmer in the core: a softer glow
     col.push(Math.min(1, (px[o] / 255) * k), Math.min(1, (px[o + 1] / 255) * k), Math.min(1, (px[o + 2] / 255) * k));
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
   const mat = new THREE.PointsMaterial({
-    size: 0.32, map: glowTexture(), vertexColors: true, transparent: true, opacity: 0.55,
+    size: 0.3, map: glowTexture(), vertexColors: true, transparent: true, opacity: 0.5,
     depthWrite: false, blending: THREE.AdditiveBlending,
   });
-  fading.push({ mat, centre: new THREE.Vector3(), size: 100, base: 0.55 });
+  fading.push({ mat, centre: new THREE.Vector3(), size: 100, base: 0.5 });
   return new THREE.Points(geo, mat);
 }
 
@@ -75,7 +78,9 @@ function buildGalaxy(onTexture: (t: THREE.Texture) => void): { group: THREE.Grou
   const group = new THREE.Group();
   // ESA's Gaia map of the Milky Way (data/prepare_galaxy.py; ESA/Gaia/DPAC, Stefan Payne-Wardenaar,
   // CC BY-SA 3.0 IGO). Units are 1,000 ly; the Sun sits 0.19 of the width below the centre.
-  const tex = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/galaxy.jpg`, (t) => {
+  // phones and tablets get the 2048 px map: two WebGL pages (this one and the app) share their memory
+  const light = window.matchMedia("(pointer: coarse)").matches;
+  const tex = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/${light ? "galaxy_2k" : "galaxy"}.jpg`, (t) => {
     group.add(volumeFromMap(t.image as CanvasImageSource, rand));
     onTexture(t);
   });
@@ -104,7 +109,7 @@ function buildGalaxy(onTexture: (t: THREE.Texture) => void): { group: THREE.Grou
   fading.push({ mat: discStars, centre: new THREE.Vector3(), size: 100, base: 0.8 });
   group.add(new THREE.Points(geo, discStars));
   // a soft glow over the bar and bulge
-  const core = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: 0xffdcae, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending }));
+  const core = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: 0xfff0dc, transparent: true, opacity: 0.11, depthWrite: false, blending: THREE.AdditiveBlending }));
   core.scale.set(22, 22, 1);
   group.add(core);
   // from millions of light-years the map is a few pixels: a broad glow keeps the galaxy findable
@@ -263,6 +268,8 @@ export function showIntro(root: HTMLElement, hooks: IntroHooks = {}): Promise<In
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
     wrap.prepend(renderer.domElement);
+    // if a phone drops the graphics under memory pressure, ask for them back instead of going black
+    renderer.domElement.addEventListener("webglcontextlost", (e) => e.preventDefault());
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 40000);
     // resting pose: the galaxy sits in the upper part, text below
@@ -395,7 +402,6 @@ export function showIntro(root: HTMLElement, hooks: IntroHooks = {}): Promise<In
         camera.lookAt(look);
         restSince = now;
       } else if (!leaving) {
-        markBangOver(); // the camera has arrived: a calm moment for the app to start loading
         const rt = (now - restSince) / 1000;
         // drift closer over half a minute and rock gently up and down, while the galaxy turns
         const closer = 1 - 0.3 * (1 - Math.exp(-rt / 18));
