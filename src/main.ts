@@ -2144,6 +2144,11 @@ async function main(): Promise<void> {
   requestAnimationFrame(frame);
 }
 
+// installable app with offline textures and models (production builds only)
+if ("serviceWorker" in navigator && import.meta.env.PROD) {
+  void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);
+}
+
 main().catch((err: unknown) => {
   $("#loading").classList.add("error");
   $("#loading-text").textContent = `Не удалось загрузить данные: ${err instanceof Error ? err.message : String(err)}. Запусти "npm run data".`;
