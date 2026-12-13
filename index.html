@@ -79,6 +79,7 @@
             <button data-mission="hubble"><b>Ремонт Хаббла</b><span>5 настоящих миссий шаттлов</span></button>
             <button data-mission="moon"><b>Высадки на Луну</b><span>Где садились люди и роботы</span></button>
             <button data-mission="mining"><b>Ископаемые</b><span>Из чего сделаны астероиды</span></button>
+            <button data-mission="debris"><b>Космический мусор</b><span>Что летает вокруг Земли</span></button>
           </div>
         </details>
 
@@ -104,10 +105,12 @@
           <label><input type="checkbox" data-far="tno" checked /><span class="dot" style="--c:#73b3ff"></span>Пояс Койпера</label>
           <label><input type="checkbox" id="chk-dust" checked />Пыль в поясах</label>
           <label><input type="checkbox" id="chk-oort" checked />Облако Оорта</label>
+          <label><input type="checkbox" id="chk-sats" checked />Спутники и мусор у Земли<span class="hint">видны, когда подлетишь к Земле</span></label>
           <button id="btn-belt-full" class="belt-full">Загрузить весь пояс: 1,5 млн астероидов, 49 МБ</button>
           <label><input type="checkbox" id="chk-orbits" checked />Орбиты планет</label>
           <label><input type="checkbox" id="chk-grid" />Сетка расстояний</label>
           <label><input type="checkbox" id="chk-sky" checked />Звёздное небо</label>
+          <label class="range">Сколько показывать <b id="rng-share-v">100 %</b> <input type="range" id="rng-share" min="25" max="100" step="5" value="100" /><span class="hint">сначала прячутся самые тусклые</span></label>
           <label class="range">Размер точек <input type="range" id="rng-size" min="0.5" max="2.5" step="0.1" value="1" /></label>
         </details>
 
@@ -130,6 +133,11 @@
             <button data-goto="voyager1">Вояджер-1</button>
             <button data-goto="oort">Облако Оорта</button>
           </div>
+        </details>
+
+        <details>
+          <summary>Аппараты у других миров</summary>
+          <ul id="mission-craft-list"></ul>
         </details>
 
         <details>

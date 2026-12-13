@@ -3,16 +3,18 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { AsteroidCloud } from "./asteroids";
 import {
-  CLASS_TEXT, DEEP_PROBES, FAR_GROUPS, moonGeocentric, PLANET_FACTS, PLANET_GENITIVE, REAL_EVENTS, SATELLITES, SEARCH_ALIASES, spacecraftGeocentric, TELESCOPES,
+  CLASS_TEXT, DEEP_PROBES, FAR_GROUPS, MISSION_INFO, moonGeocentric, PLANET_FACTS, PLANET_GENITIVE, REAL_EVENTS, SATELLITES, SEARCH_ALIASES, spacecraftGeocentric, TELESCOPES,
 } from "./bodies";
 import {
-  type Approach, type Fireball, type ImpactObject, loadBeltFull, loadData, loadFar, type MoonData, type VirtualImpactor,
+  type Approach, type Fireball, type ImpactObject, loadBeltFull, loadData, loadDebris, loadFar, type MissionCraft, type MoonData,
+  type VirtualImpactor,
 } from "./data";
 import { bestImpactDate, buildImpact, impactEffects, scenarioTrajectory, trackTrajectory, type Trajectory } from "./impact";
 import {
   asteroidMassKg, COMPOSITION, compGroup, deflect, type Deflection, HUBBLE_MISSIONS, type Landing, MOON_LANDINGS, SAMPLE_MISSIONS,
 } from "./missions";
 import { loadModel, ModelViewer, MODEL_FILES } from "./modelViewer";
+import { DEBRIS_ORIGIN, type Omm, satPosition, SatelliteCloud, type SatSource } from "./satellites";
 import {
   AU_KM, dateFromJd, diameterFromH, distance, jdFromDate, K_GAUSS, LD_AU, orbitPath, periodDays,
   positionFromE, solveKepler, type Vec3,
@@ -152,6 +154,9 @@ const MAP_NAMES: Record<string, string> = {
   jwst: "James Webb", euclid: "Euclid", gaia: "Gaia", tess: "TESS", chandra: "Chandra",
   hubble: "Hubble", spitzer: "Spitzer", kepler: "Kepler", roman: "Roman",
   voyager1: "Voyager 1", voyager2: "Voyager 2", newhorizons: "New Horizons",
+  mro: "MRO", odyssey: "Mars Odyssey", tgo: "TGO", mex: "Mars Express", hope: "Hope", juno: "Juno", lro: "LRO",
+  chandrayaan2: "Chandrayaan-2", danuri: "Danuri", bepi: "BepiColombo", juice: "JUICE", clipper: "Europa Clipper",
+  lucy: "Lucy", psyche: "Psyche", hera: "Hera", parker: "Parker Solar Probe", solo: "Solar Orbiter",
 };
 
 function label(text: string, cls = ""): CSS2DObject {
@@ -211,6 +216,8 @@ type Selection =
   | { kind: "sat"; id: string }
   | { kind: "far"; src: "outer" | "belt"; k: number }
   | { kind: "probe"; id: string }
+  | { kind: "mcraft"; id: string }
+  | { kind: "orb"; k: number }
   | { kind: "asteroid"; k: number }
   | { kind: "approach"; ap: Approach };
 
@@ -359,6 +366,7 @@ async function main(): Promise<void> {
     const c = new AsteroidCloud(elems, 8, data.meta.refJd);
     c.material.uniforms.uPalette.value = palette;
     c.material.uniforms.uSizeScale.value = size;
+    c.setShare(Number($<HTMLInputElement>("#rng-share").value) / 100); // clouds that load late follow the slider
     scene.add(c.points);
     return c;
   }
@@ -381,10 +389,19 @@ async function main(): Promise<void> {
   scene.add(beltDust, kuiperDust, oort);
   const helio = createRing(120, 0x6f8fbf, 0.35);
   scene.add(helio);
-  for (const [text, pos] of [["Main Belt", [2.75, 0, 0]], ["Kuiper Belt", [42, 0, 0]], ["Heliopause ~120 AU", [0, 0, -120]], ["Oort Cloud", [30000, 6000, 0]]] as [string, number[]][]) {
+  // region names: each shown only in the zoom range where it means something
+  const regionLabels: { l: CSS2DObject; min: number; max: number }[] = [];
+  const REGIONS: [string, number[], number, number][] = [
+    ["Main Belt", [2.75, 0.25, 0], 1.5, 40], ["Main Belt", [-2.75, 0.25, 0], 1.5, 40],
+    ["Kuiper Belt", [44, 3, 0], 15, 3000], ["Kuiper Belt", [-44, 3, 0], 15, 3000],
+    ["Heliopause ~120 AU", [0, 0, -120], 40, 8000],
+    ["Oort Cloud", [0, 26000, 0], 3000, 1e7], ["Oort Cloud", [60000, 0, 0], 3000, 1e7],
+  ];
+  for (const [text, pos, min, max] of REGIONS) {
     const l = label(text, "region");
     l.position.set(pos[0], pos[1], pos[2]);
     scene.add(l);
+    regionLabels.push({ l, min, max });
   }
 
   // probes leaving the Solar System
@@ -421,13 +438,84 @@ async function main(): Promise<void> {
     bodies.push({ sel: { kind: "craft", id: sc.id }, name: sc.name, radius: 0, group, marker: m, label: l, parent: "earth" });
   }
 
-  function craftModel(id: string, group: THREE.Group): { holder: THREE.Group; size: number } | null {
+  // spacecraft at other worlds (positions relative to their planet, the Moon or the Sun)
+  const mcraftByID = new Map<string, MissionCraft>(data.missionCraft.map((c) => [c.id, c]));
+  function centerPos(c: MissionCraft["center"], jd: number): Vec3 {
+    if (c === "sun") return [0, 0, 0];
+    if (c === "moon") return add(earthPos(jd), moonGeocentric(jd));
+    return planetPosition(PLANETS.find((p) => p.id === c)!, jd);
+  }
+  function interpSamples(s: number[][], jd: number): Vec3 | null {
+    if (!s.length || jd < s[0][0] || jd > s[s.length - 1][0]) return null;
+    let lo = 0, hi = s.length - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (s[mid][0] <= jd) lo = mid; else hi = mid; }
+    const t = (jd - s[lo][0]) / (s[hi][0] - s[lo][0] || 1);
+    return [0, 1, 2].map((i) => s[lo][i + 1] + (s[hi][i + 1] - s[lo][i + 1]) * t) as Vec3;
+  }
+  for (const c of data.missionCraft) {
+    const group = new THREE.Group();
+    const m = marker(diamondTex, 0xc9ccd1, 0.013);
+    const l = label(MAP_NAMES[c.id] ?? c.name, "craft");
+    group.add(m, l);
+    scene.add(group);
+    bodies.push({ sel: { kind: "mcraft", id: c.id }, name: c.name, radius: 0, group, marker: m, label: l,
+      parent: c.center === "mars" || c.center === "jupiter" ? c.center : c.center === "moon" ? null : null });
+  }
+
+  // which 3D model a selection has (telescopes, mission spacecraft, crewed stations)
+  function modelIdOf(sel: Selection | null): string | null {
+    if (!sel) return null;
+    if (sel.kind === "craft" || sel.kind === "mcraft") return MODEL_FILES[sel.id] ? sel.id : null;
+    if (sel.kind === "orb" && sats) {
+      const name = sats.cloud.sources[sel.k].omm.OBJECT_NAME;
+      if (name.startsWith("ISS")) return "iss";
+      if (name.includes("TIANHE")) return "tiangong";
+    }
+    return null;
+  }
+  const REAL_SIZE_M: Record<string, number> = { iss: 109, tiangong: 55, jwst: 21, clipper: 30, juice: 27, juno: 20, lucy: 15 };
+
+  // satellites and debris around Earth (loaded after the start)
+  let sats: { cloud: SatelliteCloud; origins: string[] } | null = null;
+  const satGroupOn = [true, true, true, true]; // Starlink, other active, stations, debris
+  void loadDebris().then((raw) => {
+    if (!raw) return;
+    const sources: SatSource[] = [];
+    const add = (list: unknown[] | undefined, group: (o: Omm) => SatSource["group"], origin: string) => {
+      for (const o of (list ?? []) as Omm[]) sources.push({ omm: o, group: group(o), origin });
+    };
+    add(raw.active, (o) => (o.OBJECT_NAME.startsWith("STARLINK") ? 0 : 1), "active");
+    add(raw.stations, (o) => (/ISS \(ZARYA\)|TIANHE/.test(o.OBJECT_NAME) ? 2 : 1), "stations");
+    for (const key of ["debris_fy1c", "debris_iridium", "debris_cosmos"]) add(raw[key], () => 3, key);
+    if (!sources.length) return;
+    const cloud = new SatelliteCloud(sources);
+    scene.add(cloud.points);
+    sats = { cloud, origins: sources.map((x) => x.origin) };
+    // crewed stations get a marker, a label and a 3D model like the telescopes
+    sources.forEach((src, k) => {
+      if (src.group !== 2) return;
+      const group = new THREE.Group();
+      const m = marker(diamondTex, 0xffd34d, 0.014);
+      const l = label(src.omm.OBJECT_NAME.startsWith("ISS") ? "ISS" : "Tiangong", "craft");
+      group.add(m, l);
+      scene.add(group);
+      bodies.push({ sel: { kind: "orb", k }, name: src.omm.OBJECT_NAME.startsWith("ISS") ? "МКС" : "Тяньгун", radius: 0, group, marker: m, label: l, parent: "earth" });
+    });
+    updateSatFilter();
+  });
+  function updateSatFilter(): void {
+    if (!sats) return;
+    (sats.cloud.material.uniforms.uOn.value as THREE.Vector4).set(...(satGroupOn.map((x) => (x ? 1 : 0)) as [number, number, number, number]));
+  }
+
+  function craftModel(key: string, group: THREE.Group, modelId: string): { holder: THREE.Group; size: number } | null {
+    const id = key;
     const cached = craftModels.get(id);
     if (cached === "loading") return null;
     if (cached) return cached;
-    if (!MODEL_FILES[id]) return null;
+    if (!MODEL_FILES[modelId]) return null;
     craftModels.set(id, "loading");
-    loadModel(id).then((scn) => {
+    loadModel(modelId).then((scn) => {
       const model = scn.clone();
       const box = new THREE.Box3().setFromObject(model);
       model.position.sub(box.getCenter(new THREE.Vector3()));
@@ -458,6 +546,7 @@ async function main(): Promise<void> {
   scene.add(selGroup);
   let selOrbit: THREE.Object3D | null = null;
   let selOrbitFollowsEarth = false;
+  let selOrbitAnchor: ((jd: number) => Vec3) | null = null;
   const rockMat = new THREE.MeshStandardMaterial({
     color: 0x9a8f84, roughness: 0.95, metalness: 0.02, vertexColors: true,
     emissive: 0x2a2622, // faint fill so the night side is not pure black
@@ -494,6 +583,12 @@ async function main(): Promise<void> {
       case "asteroid": return cloud.position(sel.k, jd);
       case "far": return (sel.src === "outer" ? far.outer : far.belt)?.position(sel.k, jd) ?? null;
       case "probe": return probePosition(sel.id, jd);
+      case "mcraft": {
+        const c = mcraftByID.get(sel.id)!;
+        const o = interpSamples(c.samples, jd);
+        return o ? add(centerPos(c.center, jd), o) : null;
+      }
+      case "orb": return sats ? add(earthPos(jd), satPosition(sats.cloud.els[sel.k], jd)) : null;
       case "sat": {
         const m = moonByID.get(sel.id)!;
         return add(planetPosition(PLANETS.find((p) => p.id === m.parent)!, jd), satOffset(m, jd));
@@ -522,6 +617,12 @@ async function main(): Promise<void> {
       case "sat": return Math.max((moonByID.get(sel.id)!.radiusKm / AU_KM) * 6, 3e-7);
       case "far": return Math.max(0.03, ((sel.src === "outer" ? far.outer : far.belt)?.elements(sel.k).a ?? 3) * 0.02);
       case "probe": return 3;
+      case "mcraft": {
+        const c = mcraftByID.get(sel.id)!;
+        const o = interpSamples(c.samples, state.jd);
+        return c.center === "sun" ? 0.0003 : Math.max(2e-5, (o ? Math.hypot(...o) : 1e-4) * 2.5);
+      }
+      case "orb": return 0.00012;
       case "craft": {
         const g = spacecraftGeocentric(data.spacecraft.find((s) => s.id === sel.id)!, state.jd);
         const d = g ? Math.hypot(...g) : 0.01;
@@ -571,6 +672,7 @@ async function main(): Promise<void> {
       rock = null;
     }
     selOrbitFollowsEarth = false;
+    selOrbitAnchor = null;
     if (!sel) {
       card.hidden = true;
       selGroup.visible = false;
@@ -591,10 +693,27 @@ async function main(): Promise<void> {
         selOrbitFollowsEarth = true;
         scene.add(selOrbit);
       }
+    } else if (sel.kind === "mcraft") {
+      const c = mcraftByID.get(sel.id)!;
+      const pts = c.samples.map((s) => [s[1], s[2], s[3]] as Vec3);
+      if (pts.length > 1) {
+        selOrbit = orbitLine(pts, 0xaeb2b8, 0.5);
+        selOrbitAnchor = (jd) => centerPos(c.center, jd);
+        scene.add(selOrbit);
+      }
+    } else if (sel.kind === "orb" && sats) {
+      const el = sats.cloud.els[sel.k];
+      const period = (2 * Math.PI) / el.n;
+      const pts: Vec3[] = [];
+      for (let i = 0; i <= 180; i++) pts.push(satPosition(el, state.jd + (period * i) / 180));
+      selOrbit = orbitLine(pts, 0xaeb2b8, 0.6);
+      selOrbitAnchor = (jd) => earthPos(jd);
+      scene.add(selOrbit);
     }
     card.hidden = false;
     renderCard();
-    if (sel.kind === "craft" && MODEL_FILES[sel.id]) showPreview(sel.id);
+    const mid = modelIdOf(sel);
+    if (mid) showPreview(mid);
   }
 
   function nameOf(sel: Selection): string {
@@ -715,6 +834,40 @@ async function main(): Promise<void> {
       }
       html += row("Положения", "NASA JPL Horizons");
       html += `</table><div class="actions">${flyButton}${camButton()}</div>`;
+    } else if (sel.kind === "mcraft") {
+      const c = mcraftByID.get(sel.id)!;
+      const info = MISSION_INFO[sel.id];
+      const where = c.center === "sun" ? "в полёте" : c.center === "moon" ? "у Луны" : `у ${PLANET_GENITIVE[c.center]}`;
+      html += `<div class="kind">Межпланетный аппарат${info ? ` · ${escapeHtml(info.agency)}` : ""} · ${where}</div><h2>${escapeHtml(c.name)}</h2>`;
+      html += `<div class="model-box" id="model-box" role="button" tabindex="0" aria-label="Открыть 3D-модель на весь экран"><div class="expand">Увеличить</div></div>`;
+      const o = interpSamples(c.samples, state.jd);
+      const alt = c.center !== "sun" && o ? Math.hypot(...o) * AU_KM : null;
+      html += `<div class="tiles">${tile("От Земли", shortDistance(sel), "tile-earth")}${tile(alt != null ? "От центра планеты" : "От Солнца", alt != null ? fmtKm(alt) : o ? `${nf(2).format(Math.hypot(...o))} а. е.` : "—")}${tile("Запуск", info?.launch ?? "—")}</div>`;
+      if (info) html += `<p>${escapeHtml(info.text)}</p>`;
+      if (!o) html += `<div class="note">Траектория NASA есть только около сегодняшней даты: вернись кнопкой «Сейчас».</div>`;
+      html += `<table><tbody id="live">${liveRows(sel, false)}</tbody>${row("Траектория", "NASA JPL Horizons")}</table>`;
+      html += `<p class="secondary small">${MODEL_FILES[sel.id]?.startsWith("proc:") ? "3D-модель нарисована по фотографиям и чертежам аппарата, без мелких деталей." : "3D-модель NASA."}</p>`;
+      html += `<div class="actions">${flyButton}${camButton()}</div>`;
+    } else if (sel.kind === "orb" && sats) {
+      const src = sats.cloud.sources[sel.k];
+      const el = sats.cloud.els[sel.k];
+      const kinds = ["Спутник Starlink", "Работающий спутник", "Космическая станция", "Космический мусор"];
+      const peri = el.aKm * (1 - el.e) - 6371, apo = el.aKm * (1 + el.e) - 6371;
+      const period = 1440 / src.omm.MEAN_MOTION;
+      const v = Math.sqrt(398600.4418 / el.aKm);
+      html += `<div class="kind">${kinds[src.group]}</div><h2>${escapeHtml(src.omm.OBJECT_NAME)}</h2>`;
+      if (modelIdOf(sel)) html += `<div class="model-box" id="model-box" role="button" tabindex="0" aria-label="Открыть 3D-модель на весь экран"><div class="expand">Увеличить</div></div>`;
+      html += `<div class="tiles">${tile("Высота", `${nf(0).format((peri + apo) / 2)} км`)}${tile("Скорость", `${nf(1).format(v)} км/с`)}${tile("Виток", period < 200 ? `${nf(0).format(period)} мин` : `${nf(1).format(period / 60)} ч`)}</div>`;
+      if (src.group === 3) html += `<div class="note danger">${escapeHtml(DEBRIS_ORIGIN[src.origin] ?? "Обломок.")}</div>`;
+      if (src.group === 0) html += `<p>Один из тысяч спутников интернета Starlink компании SpaceX — самой большой группировки спутников в истории.</p>`;
+      html += "<table>";
+      html += row("Перигей / апогей", `${nf(0).format(peri)} / ${nf(0).format(apo)} км`);
+      html += row("Наклон орбиты", `${nf(1).format((el.i * 180) / Math.PI)}°`);
+      html += row("Номер NORAD", String(src.omm.NORAD_CAT_ID));
+      if (src.omm.OBJECT_ID) html += row("Запущен", `${src.omm.OBJECT_ID.slice(0, 4)} год`);
+      html += row("Элементы орбиты", `NORAD через CelesTrak, ${src.omm.EPOCH.slice(0, 10)}`);
+      html += `</table><p class="secondary small">Положение посчитано упрощённо по элементам орбиты: точность — километры. Далеко от сегодняшней даты спутники не показываются.</p>`;
+      html += `<div class="actions">${flyButton}${camButton()}</div>`;
     } else if (sel.kind === "far") {
       const c = (sel.src === "outer" ? far.outer : far.belt)!;
       const el = c.elements(sel.k);
@@ -791,18 +944,20 @@ async function main(): Promise<void> {
   }
   function openModelOverlay(): void {
     const sel = state.selection;
-    if (sel?.kind !== "craft") return;
+    const mid = modelIdOf(sel);
+    if (!sel || !mid) return;
     viewer.dispose();
     $("#mo-title").textContent = nameOf(sel);
     $("#model-overlay").hidden = false;
-    void overlayViewer.show($("#mo-stage"), sel.id, true);
+    void overlayViewer.show($("#mo-stage"), mid, true);
   }
   function closeModelOverlay(): void {
     overlayViewer.dispose();
     $("#mo-stage").innerHTML = "";
     $("#model-overlay").hidden = true;
     const sel = state.selection;
-    if (sel?.kind === "craft") showPreview(sel.id);
+    const mid = modelIdOf(sel);
+    if (mid) showPreview(mid);
   }
   $("#mo-close").addEventListener("click", closeModelOverlay);
   window.addEventListener("keydown", (e) => {
@@ -898,6 +1053,15 @@ async function main(): Promise<void> {
       centerOn(best.sel);
       return;
     }
+    if (sats && sats.cloud.points.visible) {
+      const ks = sats.cloud.pick(state.jd, sats.cloud.points.position, camera, nx, ny, w, h, 8 * touch);
+      if (ks >= 0) {
+        const sel: Selection = { kind: "orb", k: ks };
+        select(sel);
+        centerOn(sel);
+        return;
+      }
+    }
     const k = cloud.points.visible ? cloud.pick(state.jd, camera, nx, ny, w, h, 12 * touch) : -1;
     let picked: Selection | null = k >= 0 ? { kind: "asteroid", k } : null;
     if (!picked && far.outer) {
@@ -980,6 +1144,14 @@ async function main(): Promise<void> {
   });
   $<HTMLInputElement>("#chk-sky").addEventListener("change", (e) => {
     sky.visible = (e.target as HTMLInputElement).checked;
+  });
+  $<HTMLInputElement>("#rng-share").addEventListener("input", (e) => {
+    const share = Number((e.target as HTMLInputElement).value) / 100;
+    $("#rng-share-v").textContent = `${Math.round(share * 100)} %`;
+    cloud.setShare(share);
+    far.outer?.setShare(share);
+    far.belt?.setShare(share);
+    updateFilter();
   });
   $<HTMLInputElement>("#rng-size").addEventListener("input", (e) => {
     cloud.material.uniforms.uSizeScale.value = Number((e.target as HTMLInputElement).value);
@@ -1106,6 +1278,31 @@ async function main(): Promise<void> {
   }
   if (!data.approaches.length) apList.innerHTML = '<li class="muted">Нет данных</li>';
 
+  // spacecraft at other worlds
+  const mcList = $("#mission-craft-list");
+  const MC_GROUPS: [MissionCraft["center"], string][] = [["mars", "У Марса"], ["jupiter", "У Юпитера"], ["moon", "У Луны"], ["sun", "В полёте"]];
+  for (const [center, title] of MC_GROUPS) {
+    const list = data.missionCraft.filter((c) => c.center === center);
+    if (!list.length) continue;
+    const head = document.createElement("li");
+    head.className = "mc-group";
+    head.textContent = title;
+    mcList.appendChild(head);
+    for (const c of list) {
+      const li = document.createElement("li");
+      const info = MISSION_INFO[c.id];
+      li.innerHTML = `<div>${escapeHtml(c.name)}</div><div class="t-sub">${info ? `${escapeHtml(info.agency)} · ${info.launch}` : ""}</div>`;
+      li.addEventListener("click", () => {
+        state.jd = jdFromDate(new Date()); // trajectories cover the weeks around today
+        const sel: Selection = { kind: "mcraft", id: c.id };
+        select(sel);
+        flyTo(sel);
+        closeMobilePanel();
+      });
+      mcList.appendChild(li);
+    }
+  }
+
   // telescopes
   const tList = $("#telescopes");
   for (const sc of data.spacecraft) {
@@ -1211,14 +1408,20 @@ async function main(): Promise<void> {
     const rel = (jd: number): Vec3 | null => {
       const p = positionOf(sel, jd);
       if (!p) return null;
-      if (sel.kind === "moon" || sel.kind === "craft") return [p[0] - earthPos(jd)[0], p[1] - earthPos(jd)[1], p[2] - earthPos(jd)[2]];
+      if (sel.kind === "moon" || sel.kind === "craft" || sel.kind === "orb") return [p[0] - earthPos(jd)[0], p[1] - earthPos(jd)[1], p[2] - earthPos(jd)[2]];
+      if (sel.kind === "mcraft") {
+        const c = centerPos(mcraftByID.get(sel.id)!.center, jd);
+        return [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+      }
       if (sel.kind === "sat") return satOffset(moonByID.get(sel.id)!, jd);
       return p;
     };
     const a = rel(state.jd - dt), b = rel(state.jd + dt);
     if (!a || !b || sel.kind === "sun") return "";
     const v = (distance(a, b) * AU_KM) / (2 * dt * 86400);
-    const around = sel.kind === "moon" || sel.kind === "craft" ? "вокруг Земли"
+    const mc = sel.kind === "mcraft" ? mcraftByID.get(sel.id)!.center : null;
+    const around = sel.kind === "moon" || sel.kind === "craft" || sel.kind === "orb" ? "вокруг Земли"
+      : mc === "moon" ? "вокруг Луны" : mc === "mars" || mc === "jupiter" ? `вокруг ${PLANET_GENITIVE[mc]}`
       : sel.kind === "sat" ? `вокруг ${PLANET_GENITIVE[moonByID.get(sel.id)!.parent] ?? "планеты"}` : "вокруг Солнца";
     return `${nf(v < 10 ? 2 : 1).format(v)} км/с ${around}`;
   }
@@ -1759,7 +1962,7 @@ async function main(): Promise<void> {
 
   // ---------- missions ----------
 
-  type MissionKind = "defend" | "hubble" | "moon" | "mining";
+  type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris";
   const missionState = { hubble: "sm1", hubbleDone: new Set<string>(), landing: "" as string, defendTarget: 0, probes: 5, years: 10, comp: false };
   const defendTargets = data.impacts.filter((o) => data.info.pdes.includes(o.des) && o.vis.length && (o.mass || o.diameter)).slice(0, 10);
   // start with a mid-size threat (100-400 m): big ones need too many probes for a first try
@@ -1774,6 +1977,29 @@ async function main(): Promise<void> {
     if (kind === "hubble") renderHubble();
     if (kind === "moon") renderMoon();
     if (kind === "mining") renderMining();
+    if (kind === "debris") renderDebris();
+  }
+
+  let satLayerOn = true;
+  $<HTMLInputElement>("#chk-sats").addEventListener("change", (e) => {
+    satLayerOn = (e.target as HTMLInputElement).checked;
+  });
+
+  function renderDebris(): void {
+    const n = [0, 0, 0, 0];
+    sats?.cloud.sources.forEach((x) => n[x.group]++);
+    let html = `<div class="kind">Миссия · Космический мусор</div><h2>Что летает вокруг Земли</h2>`;
+    html += `<p>Вокруг Земли летают десятки тысяч предметов, которые видят радары: работающие спутники, отработавшие, ступени ракет и обломки. По оценке ESA, обломков крупнее 1 см — больше миллиона. На скорости 7–8 км/с даже такой кусочек пробивает обшивку.</p>`;
+    const groups: [string, string, number][] = [
+      ["#bfcce6", "Спутники Starlink", n[0]], ["#66bfff", "Другие работающие спутники", n[1]],
+      ["#ffd94d", "Космические станции (МКС, Тяньгун)", n[2]], ["#ff6654", "Обломки трёх крупных катастроф", n[3]],
+    ];
+    html += groups.map(([c, name, cnt], i) => `<label class="comp-row" style="cursor:pointer"><input type="checkbox" data-satg="${i}" ${satGroupOn[i] ? "checked" : ""} /><span class="dot" style="--c:${c}"></span><div><b>${name}</b> · ${nf(0).format(cnt)}</div></label>`).join("");
+    if (!sats) html += `<div class="note">Данные о спутниках ещё не загрузились или сегодня недоступны (CelesTrak).</div>`;
+    html += `<div class="note danger"><b>Синдром Кесслера.</b> Если обломков станет слишком много, каждое столкновение будет порождать новые, и цепная реакция сделает некоторые орбиты непригодными на десятилетия.</div>`;
+    html += `<p class="secondary small">Две катастрофы на карте: в 2007 году Китай сбил ракетой свой метеоспутник «Фэнъюнь-1C»; в 2009 году американский Iridium 33 столкнулся с отработавшим «Космосом-2251». МКС несколько раз в год уклоняется от обломков. Данные: NORAD через CelesTrak.</p>`;
+    html += `<div class="actions"><button data-debris="show">Показать вокруг Земли</button><button data-debris="iss" class="ghost">Найти МКС</button></div>`;
+    cardBody.innerHTML = html;
   }
 
   function defendPrediction(): Deflection & { o: ImpactObject } {
@@ -1922,6 +2148,26 @@ async function main(): Promise<void> {
     }
     const land = pick("[data-landing]");
     if (land) flyToLanding(MOON_LANDINGS.find((l) => l.id === land.dataset.landing)!);
+    const satg = pick("[data-satg]") as HTMLInputElement | null;
+    if (satg) {
+      satGroupOn[Number(satg.dataset.satg)] = satg.checked;
+      updateSatFilter();
+    }
+    const deb = pick("[data-debris]");
+    if (deb?.dataset.debris === "show") {
+      state.jd = jdFromDate(new Date()); // satellites are known only near today
+      state.follow = { kind: "planet", id: "earth" };
+      flyTo({ kind: "planet", id: "earth" }, 0.0007);
+    }
+    if (deb?.dataset.debris === "iss" && sats) {
+      const k = sats.cloud.sources.findIndex((x) => x.omm.OBJECT_NAME.startsWith("ISS"));
+      if (k >= 0) {
+        state.jd = jdFromDate(new Date());
+        const sel: Selection = { kind: "orb", k };
+        select(sel);
+        flyTo(sel);
+      }
+    }
     const mining = pick("[data-mining]");
     if (mining) {
       missionState.comp = !missionState.comp;
@@ -1963,8 +2209,20 @@ async function main(): Promise<void> {
     cloud.setTime(jd);
     far.outer?.setTime(jd);
     far.belt?.setTime(jd);
+    if (sats) {
+      const e0 = earthPos(jd);
+      toV3(e0, sats.cloud.points.position);
+      sats.cloud.setTime(jd);
+      const nearEarth = camera.position.distanceTo(sats.cloud.points.position) < 0.02;
+      const nearToday = Math.abs(jd - sats.cloud.refJd) < 30;
+      sats.cloud.points.visible = satLayerOn && nearEarth && nearToday;
+    }
     const yearsFromJ2000 = (jd - 2_451_545) / 365.25;
     beltDust.rotation.y = (yearsFromJ2000 / 4.6) * Math.PI * 2;
+    {
+      const camFromSun = camera.position.length();
+      for (const r of regionLabels) r.l.visible = camFromSun > r.min && camFromSun < r.max;
+    }
     kuiperDust.rotation.y = (yearsFromJ2000 / 280) * Math.PI * 2;
     sun.update(jd, now / 1000);
 
@@ -1999,6 +2257,7 @@ async function main(): Promise<void> {
       surf.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(toP, new THREE.Vector3().crossVectors(zz, toP), zz));
     }
     if (selOrbit && selOrbitFollowsEarth) toV3(e, selOrbit.position);
+    if (selOrbit && selOrbitAnchor) toV3(selOrbitAnchor(jd), selOrbit.position);
 
     // camera flight / follow
     if (state.follow) {
@@ -2056,15 +2315,17 @@ async function main(): Promise<void> {
 
     // spacecraft 3D models: shown when the camera is close, enlarged so they can be seen
     for (const b of bodies) {
-      if (b.sel.kind !== "craft" || !b.group.visible) continue;
+      const mid = modelIdOf(b.sel);
+      if (!mid || !b.group.visible) continue;
       const d = camera.position.distanceTo(b.group.position);
-      // only the telescope the camera follows gets its (enlarged) model, so it never hides Earth
+      // only the spacecraft the camera follows gets its (enlarged) model, so it never hides a planet
       const near = d < 0.004 && sameSel(state.follow, b.sel);
-      const mdl = near ? craftModel(b.sel.id, b.group) : (craftModels.get(b.sel.id) ?? null);
+      const key = `${mid}@${JSON.stringify(b.sel)}`;
+      const mdl = near ? craftModel(key, b.group, mid) : (craftModels.get(key) ?? null);
       if (mdl && mdl !== "loading") {
         mdl.holder.visible = near;
         if (near) {
-          const realSize = 20 / AU_KM; // ~20 m
+          const realSize = (REAL_SIZE_M[mid] ?? 20) / AU_KM;
           const shown = enlargedSize(realSize, d, 0.45, 0.0004, 0.004);
           mdl.holder.visible = shown > 0;
           mdl.holder.scale.setScalar(Math.max(shown, 1e-12) / mdl.size);

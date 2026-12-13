@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { buildProcedural, PROCEDURAL_IDS } from "./procModels";
 
 export const MODEL_FILES: Record<string, string> = {
   jwst: "jwst.glb",
@@ -12,7 +13,18 @@ export const MODEL_FILES: Record<string, string> = {
   spitzer: "spitzer.glb",
   kepler: "kepler.glb",
   roman: "roman.glb",
+  juno: "juno.glb",
+  mro: "mro.glb",
+  odyssey: "odyssey.glb",
+  lro: "lro.glb",
+  parker: "parker.glb",
+  iss: "iss.glb",
+  // drawn in code (src/procModels.ts) after the real spacecraft
+  ...Object.fromEntries(PROCEDURAL_IDS.map((id) => [id, `proc:${id}`])),
 };
+
+/** Models drawn in code rather than taken from NASA 3D Resources. */
+export const isProcedural = (id: string) => MODEL_FILES[id]?.startsWith("proc:") ?? false;
 
 const cache = new Map<string, Promise<THREE.Group>>();
 // NASA models use Draco mesh compression; the decoder is copied from three.js on npm install
@@ -22,8 +34,13 @@ const loader = new GLTFLoader().setDRACOLoader(draco);
 export function loadModel(id: string): Promise<THREE.Group> {
   let p = cache.get(id);
   if (!p) {
-    const url = `${import.meta.env.BASE_URL}models/${MODEL_FILES[id]}`;
-    p = loader.loadAsync(url).then((g) => g.scene);
+    const file = MODEL_FILES[id];
+    if (file.startsWith("proc:")) {
+      p = Promise.resolve(buildProcedural(id)!);
+    } else {
+      const url = `${import.meta.env.BASE_URL}models/${file}`;
+      p = loader.loadAsync(url).then((g) => g.scene);
+    }
     cache.set(id, p);
   }
   return p;

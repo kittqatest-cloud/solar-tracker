@@ -12,3 +12,13 @@ free to download and use under the NASA Images and Media Usage Guidelines.
 | tess.glb | Transiting Exoplanet Survey Satellite (TESS) (B) |
 | spitzer.glb | Spitzer Space Telescope |
 | kepler.glb | Kepler (A) |
+| roman.glb | Nancy Grace Roman Space Telescope (A) |
+| juno.glb | Juno (B) |
+| mro.glb | Mars Reconnaissance Orbiter (MRO) (C) |
+| odyssey.glb | Mars Odyssey |
+| lro.glb | Lunar Reconnaissance Orbiter (A) |
+| parker.glb | Parker Solar Probe |
+| iss.glb | International Space Station (ISS) (B) |
+
+Euclid, Gaia, Tiangong, Mars Express, TGO, Hope, Chandrayaan-2, Danuri, BepiColombo, JUICE, Europa Clipper,
+Lucy, Psyche, Hera and Solar Orbiter are built in code (src/procModels.ts) after published images and drawings.

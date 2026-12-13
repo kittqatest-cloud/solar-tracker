@@ -57,7 +57,7 @@ def http_get(url: str, params: dict | None = None) -> bytes:
             with urllib.request.urlopen(req, timeout=180) as resp:
                 return resp.read()
         except urllib.error.HTTPError as exc:
-            if attempt == 5:
+            if attempt == 5 or exc.code in (403, 404):  # refusals do not get better by asking again
                 raise
             retry_after = exc.headers.get("Retry-After") if exc.headers else None
             wait = (int(retry_after) + 5 if retry_after and retry_after.isdigit() else 15 * (attempt + 1)) if exc.code == 429 else 3
@@ -261,6 +261,92 @@ def fetch_deep_space() -> list[dict]:
             continue
         out.append({"id": key, "name": name, "samples": [[round(r[0], 3), *(round(v, 6) for v in r[1:])] for r in rows]})
         print(f"  {key}: {len(rows)} samples, now ~{math.hypot(*rows[-1][1:]):.0f} AU in 2040")
+    return out
+
+
+# spacecraft working at other worlds: Horizons id, key, name, centre, step, days before/after now
+MISSION_CRAFT = [
+    ("-74", "mro", "Mars Reconnaissance Orbiter", "mars", "5m", (-1, 4)),
+    ("-53", "odyssey", "Mars Odyssey", "mars", "5m", (-1, 4)),
+    ("-143", "tgo", "ExoMars TGO", "mars", "5m", (-1, 4)),
+    ("-41", "mex", "Mars Express", "mars", "15m", (-3, 10)),
+    ("-62", "hope", "Hope (Аль-Амаль)", "mars", "1h", (-10, 30)),
+    ("-61", "juno", "Juno", "jupiter", "2h", (-40, 120)),
+    ("-85", "lro", "LRO", "moon", "5m", (-1, 4)),
+    ("-152", "chandrayaan2", "Чандраян-2", "moon", "5m", (-1, 4)),
+    ("-155", "danuri", "Danuri", "moon", "5m", (-1, 4)),
+    ("-121", "bepi", "BepiColombo", "sun", "1d", (-365, 730)),
+    ("-28", "juice", "JUICE", "sun", "1d", (-365, 730)),
+    ("-159", "clipper", "Europa Clipper", "sun", "1d", (-365, 730)),
+    ("-49", "lucy", "Lucy", "sun", "1d", (-365, 730)),
+    ("-255", "psyche", "Psyche", "sun", "1d", (-365, 730)),
+    ("-91", "hera", "Hera", "sun", "1d", (-365, 730)),
+    ("-96", "parker", "Parker Solar Probe", "sun", "6h", (-120, 240)),
+    ("-144", "solo", "Solar Orbiter", "sun", "1d", (-365, 730)),
+]
+CENTERS = {"mars": "500@499", "jupiter": "500@599", "moon": "500@301", "sun": "500@10"}
+
+
+def fetch_mission_craft(now: datetime) -> list[dict]:
+    import re
+    from datetime import timedelta
+
+    print("Fetching spacecraft at other worlds from Horizons...")
+    fmt = "%Y-%m-%d %H:%M"
+    out = []
+    for hid, key, name, center, step, (before, after) in MISSION_CRAFT:
+        start, stop = now + timedelta(days=before), now + timedelta(days=after)
+        rows = horizons_vectors(hid, start.strftime(fmt), stop.strftime(fmt), step, center=CENTERS[center])
+        for _ in range(2):  # ephemerides can end early or start late: clip to what exists
+            if not isinstance(rows, str):
+                break
+            m_after = re.search(r"after A\.D\. (\d{4}-[A-Z]{3}-\d{2} \d{2}:\d{2})", rows)
+            m_before = re.search(r"prior to A\.D\. (\d{4}-[A-Z]{3}-\d{2} \d{2}:\d{2})", rows)
+            if m_after:
+                stop = datetime.strptime(m_after.group(1).title(), "%Y-%b-%d %H:%M") - timedelta(hours=1)
+            if m_before:
+                start = datetime.strptime(m_before.group(1).title(), "%Y-%b-%d %H:%M") + timedelta(hours=1)
+            if not (m_after or m_before):
+                break
+            rows = horizons_vectors(hid, start.strftime(fmt), stop.strftime(fmt), step, center=CENTERS[center])
+        if isinstance(rows, str):
+            print(f"  {key}: no data")
+            continue
+        out.append({"id": key, "name": name, "center": center,
+                    "samples": [[round(r[0], 6), *(round(v, 10) for v in r[1:])] for r in rows]})
+        print(f"  {key}: {len(rows)} samples around {center}")
+    return out
+
+
+CELESTRAK = "https://celestrak.org/NORAD/elements/gp.php"
+# working satellites, crewed stations, and the debris clouds of three big break-ups
+DEBRIS_GROUPS = [
+    ("active", "active"), ("stations", "stations"),
+    ("fengyun-1c-debris", "debris_fy1c"), ("iridium-33-debris", "debris_iridium"), ("cosmos-2251-debris", "debris_cosmos"),
+]
+
+
+OMM_KEYS = ["OBJECT_NAME", "OBJECT_ID", "EPOCH", "MEAN_MOTION", "ECCENTRICITY", "INCLINATION", "RA_OF_ASC_NODE",
+            "ARG_OF_PERICENTER", "MEAN_ANOMALY", "EPHEMERIS_TYPE", "CLASSIFICATION_TYPE", "NORAD_CAT_ID",
+            "ELEMENT_SET_NO", "REV_AT_EPOCH", "BSTAR", "MEAN_MOTION_DOT", "MEAN_MOTION_DDOT"]
+
+
+def fetch_debris() -> dict:
+    """Orbit Mean-Elements Messages from CelesTrak (NORAD data), propagated with SGP4 in the browser.
+
+    CelesTrak refuses (HTTP 403) the same query more than once per update cycle (~2 h);
+    the daily build is far below that.
+    """
+    print("Fetching satellites and debris from CelesTrak...")
+    out: dict[str, list[dict]] = {}
+    for group, key in DEBRIS_GROUPS:
+        try:
+            data = get_json(CELESTRAK, {"GROUP": group, "FORMAT": "json"})
+        except Exception as exc:  # noqa: BLE001 - one refused group must not drop the others
+            print(f"  {key}: skipped ({exc})")
+            continue
+        out[key] = [{k: o[k] for k in OMM_KEYS if k in o} for o in data]
+        print(f"  {key}: {len(out[key])}")
     return out
 
 
@@ -499,7 +585,12 @@ def main() -> None:
         (OUT_DIR / "chelyabinsk_fireball.json").write_text(json.dumps(chelyabinsk), encoding="utf-8")
     moons = fetch_moons(ref_jd)
     (OUT_DIR / "moons.json").write_text(json.dumps(moons, separators=(",", ":")), encoding="utf-8")
+    try:
+        (OUT_DIR / "debris.json").write_text(json.dumps(fetch_debris(), separators=(",", ":")), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001 - keep the rest of the data; the app hides an empty layer
+        print(f"  CelesTrak unavailable ({exc}); satellites layer skipped")
     spacecraft = fetch_spacecraft(now)
+    (OUT_DIR / "mission_craft.json").write_text(json.dumps(fetch_mission_craft(now), separators=(",", ":")), encoding="utf-8")
     (OUT_DIR / "deep_space.json").write_text(json.dumps(fetch_deep_space(), separators=(",", ":")), encoding="utf-8")
     (OUT_DIR / "spacecraft.json").write_text(json.dumps(spacecraft, separators=(",", ":")), encoding="utf-8")
 

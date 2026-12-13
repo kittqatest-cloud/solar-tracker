@@ -15,7 +15,8 @@ uniform float uPhaOnly;
 uniform float uPixelRatio;
 uniform float uSizeScale;
 uniform float uCompMode; // 1: colour by composition instead of orbit class
-uniform float uPalette;  // 0 near-Earth classes, 1 outer groups, 2 main belt
+uniform float uPalette;
+uniform float uHMax;     // show only objects brighter than this (the share slider)  // 0 near-Earth classes, 1 outer groups, 2 main belt
 varying vec3 vColor;
 varying vec3 vSunV;   // view-space direction to the Sun
 varying float vSize;  // point size in pixels
@@ -28,7 +29,7 @@ void main() {
   float pha = step(7.5, flags);
   float cls = flags - 8.0 * pha;
   vec4 onehot = vec4(step(cls, 0.5), step(abs(cls - 1.0), 0.5), step(abs(cls - 2.0), 0.5), step(2.5, cls));
-  float visible = dot(uClassOn, onehot) * max(pha, 1.0 - uPhaOnly);
+  float visible = dot(uClassOn, onehot) * max(pha, 1.0 - uPhaOnly) * step(aExtra.x, uHMax);
   if (visible < 0.5) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
@@ -166,6 +167,7 @@ export class AsteroidCloud {
         uSizeScale: { value: 1 },
         uCompMode: { value: 0 },
         uPalette: { value: 0 },
+        uHMax: { value: 99 },
       },
       transparent: true,
       depthWrite: false,
@@ -193,10 +195,26 @@ export class AsteroidCloud {
     return this.elems[k * this.stride + 7] % 8;
   }
 
+  private sortedH: Float32Array | null = null;
+
+  /** Show only the brightest share (0.25..1) of the objects: faint ones are hidden first. */
+  setShare(share: number): void {
+    if (share >= 0.999) {
+      this.material.uniforms.uHMax.value = 99;
+      return;
+    }
+    if (!this.sortedH) {
+      this.sortedH = new Float32Array(this.count);
+      for (let k = 0; k < this.count; k++) this.sortedH[k] = this.elems[k * this.stride + 6];
+      this.sortedH.sort();
+    }
+    this.material.uniforms.uHMax.value = this.sortedH[Math.max(0, Math.floor(this.count * share) - 1)];
+  }
+
   isVisible(k: number): boolean {
     const u = this.material.uniforms;
     const on = (u.uClassOn.value as THREE.Vector4).getComponent(this.classCode(k));
-    return on > 0.5 && (u.uPhaOnly.value < 0.5 || this.isPha(k));
+    return on > 0.5 && (u.uPhaOnly.value < 0.5 || this.isPha(k)) && this.h(k) <= u.uHMax.value;
   }
 
   visibleCount(): number {

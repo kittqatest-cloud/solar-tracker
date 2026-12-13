@@ -94,6 +94,10 @@ input[type="checkbox"], input[type="range"] { accent-color: #c9ccd1; }
 #approaches .ap-ld span { font-size: 11px; color: var(--secondary); }
 #approaches li.inside .ap-ld b { color: var(--important); }
 
+#mission-craft-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4px; }
+#mission-craft-list li { background: var(--row); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
+#mission-craft-list li:hover { background: var(--row-hover); }
+#mission-craft-list .mc-group { background: none; padding: 6px 2px 0; cursor: default; font-size: 12px; color: var(--secondary); }
 #telescopes li { background: var(--row); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
 #telescopes .t-sub { font-size: 12px; color: var(--secondary); }
 #telescopes .t-off { font-size: 11px; color: var(--secondary); margin-left: 6px; }
@@ -200,7 +204,10 @@ details label.range input { flex: 1; }
 .land-row .lr-sub { font-size: 12px; color: var(--secondary); }
 .comp-row { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; font-size: 13px; }
 .comp-row .dot { margin-top: 4px; }
-.label.region { color: #8fa6c8; font-size: 12px; letter-spacing: 0.04em; }
+.label.region {
+  color: #c9d8ee; font-size: 15px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase;
+  text-shadow: 0 0 6px #000, 0 0 3px #000; transform: translate(-50%, -50%);
+}
 .label.landing { color: #f7c15e; font-size: 11px; }
 
 /* ---------- impact scenarios ---------- */

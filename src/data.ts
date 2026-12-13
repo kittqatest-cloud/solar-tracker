@@ -137,6 +137,22 @@ export async function loadBeltFull(onProgress: (share: number) => void): Promise
   return new Float32Array(all.buffer);
 }
 
+export interface MissionCraft {
+  id: string;
+  name: string;
+  center: "mars" | "jupiter" | "moon" | "sun";
+  samples: number[][]; // [jd, x, y, z] relative to the centre, ecliptic AU
+}
+
+/** Satellites and debris (CelesTrak), loaded after the start. */
+export async function loadDebris(): Promise<Record<string, unknown[]> | null> {
+  try {
+    return await json<Record<string, unknown[]>>("debris.json");
+  } catch {
+    return null;
+  }
+}
+
 export interface AppData {
   meta: Meta;
   elems: Float32Array;
@@ -149,6 +165,7 @@ export interface AppData {
   realImpacts: RealImpact[];
   chelyabinsk: Fireball | null;
   deepSpace: DeepProbe[];
+  missionCraft: MissionCraft[];
 }
 
 const base = `${import.meta.env.BASE_URL}data/`;
@@ -160,7 +177,7 @@ async function json<T>(file: string): Promise<T> {
 }
 
 export async function loadData(): Promise<AppData> {
-  const [meta, info, approaches, spacecraft, stars, moons, impacts, realImpacts, chelyabinsk, deepSpace, bin] = await Promise.all([
+  const [meta, info, approaches, spacecraft, stars, moons, impacts, realImpacts, chelyabinsk, deepSpace, missionCraft, bin] = await Promise.all([
     json<Meta>("meta.json"),
     json<NeoInfo>("neo_info.json"),
     json<Approach[]>("approaches.json"),
@@ -171,10 +188,11 @@ export async function loadData(): Promise<AppData> {
     json<RealImpact[]>("real_impacts.json").catch(() => []),
     json<Fireball>("chelyabinsk_fireball.json").catch(() => null),
     json<DeepProbe[]>("deep_space.json").catch(() => []),
+    json<MissionCraft[]>("mission_craft.json").catch(() => []),
     fetch(base + "neo.bin").then((r) => {
       if (!r.ok) throw new Error(`neo.bin: HTTP ${r.status}`);
       return r.arrayBuffer();
     }),
   ]);
-  return { meta, info, approaches, spacecraft, stars, moons, impacts, realImpacts, chelyabinsk, deepSpace, elems: new Float32Array(bin) };
+  return { meta, info, approaches, spacecraft, stars, moons, impacts, realImpacts, chelyabinsk, deepSpace, missionCraft, elems: new Float32Array(bin) };
 }
