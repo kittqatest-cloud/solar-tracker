@@ -400,3 +400,30 @@ details label.range input { flex: 1; }
 .gate-name { margin-top: 10px; color: #e9edf2; font-size: clamp(20px, 3.4vw, 28px); font-weight: 600; letter-spacing: 0.03em; }
 .gate-sub { margin-top: 2px; color: #8a919b; font-size: 13px; }
 @keyframes brand-in { from { opacity: 0; transform: translateY(8px); } }
+
+/* iPhone notch / Dynamic Island and the home bar: keep everything inside the safe area
+   (the full-screen app draws under the status bar) */
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
+#panel { top: calc(12px + var(--sat)); left: calc(12px + var(--sal)); bottom: calc(12px + var(--sab)); }
+#card { top: calc(12px + var(--sat)); right: calc(12px + var(--sar)); }
+#hud-bottom { bottom: calc(12px + var(--sab)); }
+#help { padding: calc(16px + var(--sat)) calc(16px + var(--sar)) calc(16px + var(--sab)) calc(16px + var(--sal)); }
+.help-card { max-height: calc(100dvh - 32px - var(--sat) - var(--sab)); }
+#intro-dist { top: calc(18px + var(--sat)); right: calc(22px + var(--sar)); }
+#intro-skip { bottom: calc(14px + var(--sab)); left: calc(18px + var(--sal)); }
+.intro-text { padding-bottom: calc(7vh + var(--sab)); }
+#pale-dot .pd-note { bottom: calc(16px + var(--sab)); }
+@media (max-width: 800px), (pointer: coarse) and (max-width: 1400px) {
+  #panel { top: calc(8px + var(--sat)); left: calc(8px + var(--sal)); right: calc(8px + var(--sar)); bottom: calc(8px + var(--sab)); }
+  #card { top: auto; right: 0; padding-bottom: calc(14px + var(--sab)); }
+  #hud-bottom { bottom: calc(64px + var(--sab)); left: calc(12px + var(--sal)); }
+  #scenario-bar { left: calc(8px + var(--sal)); right: calc(8px + var(--sar)); }
+}
+@media (pointer: coarse) and (min-width: 900px) and (max-width: 1400px) {
+  #card { top: auto; right: var(--sar); }
+}
