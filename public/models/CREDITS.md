@@ -22,3 +22,9 @@ free to download and use under the NASA Images and Media Usage Guidelines.
 
 Euclid, Gaia, Tiangong, Mars Express, TGO, Hope, Chandrayaan-2, Danuri, BepiColombo, JUICE, Europa Clipper,
 Lucy, Psyche, Hera and Solar Orbiter are built in code (src/procModels.ts) after published images and drawings.
+
+## Milky Way map (start screen)
+
+`public/textures/galaxy.jpg`: "The best Milky Way map by Gaia", ESA/Gaia/DPAC, Stefan Payne-Wardenaar, CC BY-SA 3.0 IGO
+(https://www.esa.int/ESA_Multimedia/Images/2025/01/The_best_Milky_Way_map_by_Gaia).
+Scaled, with saturation and contrast raised by `data/prepare_galaxy.py`; the derived file keeps the same licence.
