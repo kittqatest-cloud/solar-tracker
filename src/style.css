@@ -180,9 +180,13 @@ details label.range input { flex: 1; }
   position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border: 2px solid #f5a524; border-radius: 50%;
   animation: here 1.8s ease-out infinite;
 }
-#intro-here b { margin: -30px 0 0 16px; font-size: 16px; font-weight: 600; color: #f7c15e; text-shadow: 0 1px 6px #000; white-space: nowrap; }
-#intro-here span:last-child { margin-left: 16px; font-size: 12px; color: #c3c8d0; text-shadow: 0 1px 6px #000; }
+#intro-here b { margin: -30px 0 0 16px; font-size: 16px; font-weight: 600; color: #ffffff; text-shadow: 0 1px 6px #000; white-space: nowrap; }
+#intro-here span:last-child { margin-left: 16px; font-size: 13px; font-weight: 600; color: #f7c15e; text-shadow: 0 1px 6px #000; }
 @keyframes here { 0% { transform: scale(0.6); opacity: 1; } 100% { transform: scale(2.4); opacity: 0; } }
+
+#intro-dist { position: absolute; top: 18px; right: 22px; text-align: right; color: #d9dde3; text-shadow: 0 1px 6px #000; pointer-events: none; }
+#intro-dist b { display: block; font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; }
+#intro-dist span { font-size: 12px; color: #9aa0a8; }
 
 /* ---------- help ---------- */
 #help-open-2 { font-weight: 600; font-size: 15px; }
