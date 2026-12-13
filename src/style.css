@@ -393,3 +393,10 @@ details label.range input { flex: 1; }
 .lg-hint { font-weight: 400; color: #7f8590; }
 #legend-body { min-width: 290px; }
 #legend label.lg-row { white-space: normal; line-height: 1.35; }
+
+/* the logo on the start screen */
+.gate-brand { position: absolute; top: 17vh; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; pointer-events: none; animation: brand-in 1.6s ease-out both; }
+.gate-brand img { width: min(250px, 60vw); height: auto; }
+.gate-name { margin-top: 10px; color: #e9edf2; font-size: clamp(20px, 3.4vw, 28px); font-weight: 600; letter-spacing: 0.03em; }
+.gate-sub { margin-top: 2px; color: #8a919b; font-size: 13px; }
+@keyframes brand-in { from { opacity: 0; transform: translateY(8px); } }

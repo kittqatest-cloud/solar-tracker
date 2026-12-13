@@ -250,8 +250,11 @@ export function showIntro(root: HTMLElement, hooks: IntroHooks = {}): Promise<In
       </div>
       <div id="intro-flash"></div>
       <div id="intro-era"><b>The Big Bang</b><span>13.8 billion years ago</span></div>
-      <div id="intro-skip">Нажмите, чтобы пропустить</div>
-      <div id="intro-gate"><b>Нажмите, чтобы начать</b><span>лучше со звуком</span></div>
+      <div id="intro-skip" style="opacity:0">Нажмите, чтобы пропустить</div>
+      <div id="intro-gate">
+        <div class="gate-brand"><img src="${import.meta.env.BASE_URL}logo.svg" alt="" /><div class="gate-name">Our Solar System</div><div class="gate-sub">Наша Солнечная система</div></div>
+        <b>Нажмите, чтобы начать</b><span>лучше со звуком</span>
+      </div>
       <div id="intro-dist" style="opacity:0"><b id="intro-ly">—</b><span>light-years from the Sun</span></div>
       <div id="intro-labels" style="opacity:0"></div>
       <div id="intro-here" style="opacity:0"><span class="ring"></span><b>Sun</b><span>You are here</span></div>`;
@@ -340,10 +343,8 @@ export function showIntro(root: HTMLElement, hooks: IntroHooks = {}): Promise<In
     gateEl.addEventListener("pointerdown", (e) => { e.stopPropagation(); openGate(); });
     const loop = (realNow: number) => {
       if (!gateOpen) {
-        // before the first tap: the singularity glimmers in the dark, the clock stands still
-        bang.update(0.2 + 0.15 * Math.sin(realNow / 300));
+        // before the first tap: only the logo on black; the singularity appears with the tap
         renderer.clear();
-        renderer.render(bang.scene, bang.camera);
         frame = requestAnimationFrame(loop);
         return;
       }
