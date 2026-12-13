@@ -3,7 +3,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { AsteroidCloud } from "./asteroids";
 import { SpaceAudio } from "./audio";
-import { type IntroChoice, showIntro } from "./intro";
+import { bangOver, type IntroChoice, showIntro } from "./intro";
 import {
   CLASS_TEXT, DEEP_PROBES, FAR_GROUPS, MISSION_INFO, moonGeocentric, PLANET_FACTS, PLANET_GENITIVE, REAL_EVENTS, SATELLITES, SEARCH_ALIASES, spacecraftGeocentric, TELESCOPES,
 } from "./bodies";
@@ -236,6 +236,7 @@ interface Body {
 const sameSel = (a: Selection | null, b: Selection | null) => JSON.stringify(a) === JSON.stringify(b);
 
 async function main(): Promise<void> {
+  await bangOver; // let the opening explosion have the device to itself
   const data = await loadData();
   const container = $("#scene");
 

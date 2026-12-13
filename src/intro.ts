@@ -9,6 +9,11 @@ import { BANG_S, createBigBang } from "./bigbang";
 
 export type IntroChoice = "start" | "help";
 
+let markBangOver: () => void = () => {};
+/** Resolves when the Big Bang part is over (or skipped): the app starts its heavy loading then,
+ *  so the explosion is not starved of frames on a slow phone. */
+export const bangOver = new Promise<void>((resolve) => { markBangOver = resolve; });
+
 function glowTexture(): THREE.CanvasTexture {
   const c = document.createElement("canvas");
   c.width = c.height = 64;
@@ -244,7 +249,8 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
     // a tap on the picture skips the opening and lands on the resting view
     renderer.domElement.addEventListener("pointerdown", () => {
       if (leaving) return;
-      const now = performance.now();
+      markBangOver();
+      const now = clock;
       bang0 = now - BANG_S * 1000;
       t0 = now - OPEN_MS;
     });
@@ -253,7 +259,14 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
     let leaving: { t0: number; choice: IntroChoice } | null = null;
     const v = new THREE.Vector3();
     const startPos = camera.position.clone();
-    const loop = (now: number) => {
+    let clock = 0;
+    let prev: number | null = null;
+    const loop = (realNow: number) => {
+      // the show runs on its own clock: a stalled frame advances it by at most 1/20 s,
+      // so on a slow device the explosion plays slower instead of being skipped
+      clock += prev === null ? 0 : Math.min(realNow - prev, 50);
+      prev = realNow;
+      const now = clock;
       if (bang0 === null) bang0 = now;
       const bt = (now - bang0) / 1000;
       let bangVis = 0;
@@ -262,6 +275,7 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
         bangVis = bang.visibility(bt);
         flashEl.style.opacity = String(flash);
         eraEl.style.opacity = String(Math.max(0, Math.min(1, bt / 0.6, (3.8 - bt) / 0.8)));
+        if (bt > 4.5) markBangOver();
         if (bangVis <= 0) {
           bangOn = false;
           bang.dispose();
@@ -359,7 +373,7 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
     const leave = (choice: IntroChoice) => {
       if (leaving) return;
       startPos.copy(camera.position);
-      leaving = { t0: performance.now(), choice };
+      leaving = { t0: clock, choice };
       wrap.classList.add("leaving");
     };
     wrap.querySelector("#intro-start")!.addEventListener("click", () => leave("start"));

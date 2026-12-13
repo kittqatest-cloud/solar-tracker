@@ -1,10 +1,16 @@
 // Offline support: big static assets come from the cache, live data from the network first.
-const CACHE = "solar-tracker-v1";
+// Static files are served cache-first under fixed names: raise the version whenever a texture or
+// model is replaced, or visitors keep the old one.
+const CACHE = "solar-tracker-v2";
 const STATIC = /\/(textures|models|draco|icons)\//;
 const SKIP = /belt_full\.bin$/; // ~49 MB: never cached
 
 self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener("activate", (e) => e.waitUntil(
+  caches.keys()
+    .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+    .then(() => self.clients.claim()),
+));
 
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
