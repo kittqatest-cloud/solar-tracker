@@ -3,17 +3,19 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { AsteroidCloud } from "./asteroids";
 import {
-  CLASS_TEXT, moonGeocentric, PLANET_FACTS, PLANET_GENITIVE, SATELLITES, SEARCH_ALIASES, spacecraftGeocentric, TELESCOPES,
+  CLASS_TEXT, moonGeocentric, PLANET_FACTS, PLANET_GENITIVE, REAL_EVENTS, SATELLITES, SEARCH_ALIASES, spacecraftGeocentric, TELESCOPES,
 } from "./bodies";
-import { type Approach, type ImpactObject, loadData, type MoonData, type VirtualImpactor } from "./data";
-import { bestImpactDate, buildImpact, type ImpactScenario, impactEffects, impactorPosition } from "./impact";
+import { type Approach, type Fireball, type ImpactObject, loadData, type MoonData, type VirtualImpactor } from "./data";
+import { bestImpactDate, buildImpact, impactEffects, scenarioTrajectory, trackTrajectory, type Trajectory } from "./impact";
 import { loadModel, ModelViewer, MODEL_FILES } from "./modelViewer";
 import {
   AU_KM, dateFromJd, diameterFromH, distance, jdFromDate, K_GAUSS, LD_AU, orbitPath, periodDays,
   positionFromE, solveKepler, type Vec3,
 } from "./orbit";
 import { PLANETS, planetElements, planetPosition } from "./planets";
-import { createMoon, createPlanet, createSatellite, createSky, createSun, type PlanetVisual, rockGeometry } from "./visuals";
+import {
+  createMoon, createPlanet, createSatellite, createSky, createSun, eclipticToLatLon, latLonToEcliptic, type PlanetVisual, rockGeometry,
+} from "./visuals";
 
 /** Planet-centred position of a moon (ecliptic AU) from Horizons osculating elements. */
 function satOffset(m: MoonData, jd: number): Vec3 {
@@ -1119,10 +1121,13 @@ async function main(): Promise<void> {
     mars: { name: "Марс", into: "в Марс", radiusKm: 3389.5, g: 3.71, vEsc: 5.03, airburstBelowM: 8, pos: (jd) => planetPosition(marsDef, jd), sel: { kind: "planet", id: "mars" } },
   };
 
-  interface ScenarioParams { k: number; target: TargetId; vi?: VirtualImpactor; imp?: ImpactObject; jdAim?: number }
+  // a real event: a Horizons track (des) or Chelyabinsk, rebuilt from its published orbit
+  interface RealParams { key: string; name: string; track?: number[][]; fireball: Fireball | null; h: number | null }
+  interface ScenarioParams { k: number; target: TargetId; vi?: VirtualImpactor; imp?: ImpactObject; jdAim?: number; real?: RealParams }
   interface Playback {
     params: ScenarioParams;
-    sc: ImpactScenario;
+    tr: Trajectory;
+    contactKm: number; // radius of the contact sphere (surface plus burst altitude)
     name: string;
     diameterM: number;
     phase: "fly" | "boom" | "done";
@@ -1167,39 +1172,57 @@ async function main(): Promise<void> {
     startScenario({ k, target, jdAim: best.jd });
   }
 
+  function buildTrajectory(params: ScenarioParams, contactKm: number): Trajectory {
+    const t = TARGETS[params.target];
+    const r = params.real;
+    if (r?.track) return trackTrajectory(r.track, t.pos, contactKm / AU_KM);
+    if (r && r.key === "chelyabinsk" && r.fireball) {
+      // Borovička et al. 2013 (Nature 503): a = 1.72 AU, e = 0.571, i = 4.98°, ω = 107.67°, Ω = 326.459°
+      const el = { a: 1.72, e: 0.571, i: 4.98 * (Math.PI / 180), node: 326.459 * (Math.PI / 180), peri: 107.67 * (Math.PI / 180), m0: 0, epoch: 0 };
+      const jd = jdFromDate(new Date(`${r.fireball.date.replace(" ", "T")}Z`));
+      const site = latLonToEcliptic(r.fireball.lat, r.fireball.lon, jd).map((x) => (x * contactKm) / AU_KM) as Vec3;
+      return scenarioTrajectory(buildImpact(el, t.pos, jd, contactKm / AU_KM, 0, site), 20);
+    }
+    const sc = buildImpact(cloud.elements(params.k), t.pos, params.vi?.jd ?? params.jdAim!, contactKm / AU_KM);
+    return scenarioTrajectory(sc, Math.max(30, Math.min(90, sc.blendDays)));
+  }
+
   function startScenario(params: ScenarioParams): void {
     stopPlayback();
     const t = TARGETS[params.target];
-    const radius = t.radiusKm / AU_KM;
-    const jdAim = params.vi?.jd ?? params.jdAim!;
-    const sc = buildImpact(cloud.elements(params.k), t.pos, jdAim, radius);
+    const contactKm = t.radiusKm + (params.real?.fireball?.alt ?? (params.real ? 30 : 0));
+    const tr = buildTrajectory(params, contactKm);
     select(null);
     state.follow = null;
     state.flight = null;
     state.playing = false;
     state.reverse = false;
-    const lead = Math.max(30, Math.min(90, sc.blendDays));
-    state.jd = sc.jdContact - lead;
+    state.jd = tr.jdStart;
     controls.enabled = false;
 
-    const rock = new THREE.Mesh(rockGeometry(params.k), rockMat);
+    const seed = params.k >= 0 ? params.k : [...(params.real?.key ?? "x")].reduce((a, ch) => a * 31 + ch.charCodeAt(0), 7) % 100000;
+    const rock = new THREE.Mesh(rockGeometry(seed), rockMat);
     scene.add(rock);
     const pts: Vec3[] = [];
-    for (let i = 0; i <= 400; i++) pts.push(impactorPosition(sc, sc.jdContact - lead * 1.5 + (lead * 1.5 * i) / 400));
+    const span = tr.jdContact - tr.jdStart;
+    for (let i = 0; i <= 600; i++) pts.push(tr.pos(tr.jdContact - span * 1.3 + (span * 1.3 * i) / 600));
     const path = orbitLine(pts, 0xef5b5b, 0.9);
     scene.add(path);
     const flash = marker(glowTex, 0xffffff, 0.001, true);
     flash.visible = false;
     scene.add(flash);
+    const realD = params.real?.h != null ? (() => { const [lo, hi] = diameterFromH(params.real!.h!); return Math.sqrt(lo * hi) * 1000; })() : 19;
     playback = {
-      params, sc, name: data.info.name[params.k], diameterM: diameterM(params.k, params.imp),
+      params, tr, contactKm,
+      name: params.real ? params.real.name : data.info.name[params.k],
+      diameterM: params.real ? realD : diameterM(params.k, params.imp),
       phase: "fly", boomStart: 0, rock, path, flash, marker: null, latLon: null,
     };
     scenarioBar.hidden = false;
     renderScenarioCard();
     card.hidden = false;
     updateTimeUi();
-    $("#rate-label").textContent = "Сценарий удара";
+    $("#rate-label").textContent = params.real ? "Реальное падение" : "Сценарий удара";
   }
 
   function stopPlayback(): void {
@@ -1216,34 +1239,77 @@ async function main(): Promise<void> {
 
   function scenarioEffects(p: Playback) {
     const t = TARGETS[p.params.target];
-    const vImp = p.params.vi && p.params.imp?.vImp ? p.params.imp.vImp : Math.hypot(p.sc.vRelKms, t.vEsc);
-    return { vImp, fx: impactEffects(p.diameterM, vImp, p.sc.angleDeg, t.g, t.airburstBelowM, p.params.vi?.energy) };
+    if (p.params.real) {
+      // a real track already includes Earth's pull; the sensors give the measured speed and energy
+      const vImp = p.params.real.fireball?.vel ?? (p.params.real.track ? p.tr.vRelKms : Math.hypot(p.tr.vRelKms, t.vEsc));
+      const kt = p.params.real.fireball?.energyKt;
+      return { vImp, fx: impactEffects(p.diameterM, vImp, p.tr.angleDeg, t.g, t.airburstBelowM, kt != null ? kt / 1000 : undefined) };
+    }
+    const vImp = p.params.vi && p.params.imp?.vImp ? p.params.imp.vImp : Math.hypot(p.tr.vRelKms, t.vEsc);
+    return { vImp, fx: impactEffects(p.diameterM, vImp, p.tr.angleDeg, t.g, t.airburstBelowM, p.params.vi?.energy) };
+  }
+
+  function fmtLatLon(ll: [number, number]): string {
+    return `${nf(1).format(Math.abs(ll[0]))}° ${ll[0] >= 0 ? "с. ш." : "ю. ш."}, ${nf(1).format(Math.abs(ll[1]))}° ${ll[1] >= 0 ? "в. д." : "з. д."}`;
+  }
+
+  function renderRealCard(): void {
+    const p = playback!;
+    const r = p.params.real!;
+    const info = REAL_EVENTS[r.key];
+    const { vImp, fx } = scenarioEffects(p);
+    let html = `<div class="kind">Реальное падение · ${fmtDay(p.tr.jdContact)}</div>`;
+    html += `<h2>${escapeHtml(r.name)} → ${escapeHtml(info?.place ?? "Земля")}</h2>`;
+    // sensor energy when recorded, otherwise an estimate from size and speed
+    const energy = r.fireball?.energyKt != null ? fmtMt(r.fireball.energyKt / 1000) : `≈ ${fmtMt(fx.energyMt)}`;
+    html += `<div class="tiles">${tile("Энергия", energy, "", "important")}${tile("Скорость", `${nf(1).format(vImp)} км/с`)}${tile("Размер", r.key === "chelyabinsk" ? "≈ 19 м" : `≈ ${fmtSize(p.diameterM / 1000)}`)}</div>`;
+    if (info) html += `<p>${escapeHtml(info.text)}</p>`;
+    html += "<table>";
+    html += row("Время (UTC)", fmtUtc(p.tr.jdContact, false));
+    if (p.latLon) html += row("Место по траектории", fmtLatLon(p.latLon));
+    if (r.fireball) {
+      html += row("Место по сенсорам NASA", fmtLatLon([r.fireball.lat, r.fireball.lon]));
+      if (r.fireball.alt) html += row("Высота взрыва", `${nf(1).format(r.fireball.alt)} км`);
+    }
+    // Chelyabinsk: the published entry angle (Borovička et al. 2013); the rebuilt path is only approximate
+    html += row("Угол входа", r.key === "chelyabinsk" ? "≈ 18° к горизонту (по наблюдениям)" : `${nf(0).format(p.tr.angleDeg)}° к горизонту`);
+    html += row("Это как", `${nf(fx.hiroshimas < 10 ? 1 : 0).format(fx.hiroshimas)} бомб «Хиросима»${r.fireball?.energyKt != null ? "" : " (оценка)"}`);
+    html += `<tbody id="pb-live"></tbody></table>`;
+    html += `<div class="note">${r.track
+      ? "Траектория настоящая, из NASA JPL Horizons, с учётом притяжения Земли. Место и энергия взрыва — по сенсорам NASA (база болидов CNEOS)."
+      : "Этот астероид не заметили заранее, поэтому его траектории в NASA нет. Путь построен по орбите, восстановленной по видеозаписям (Боровичка и др., Nature, 2013); место и энергия — по сенсорам NASA."}</div>`;
+    html += `<div class="actions"><button data-pb="again">Повторить</button><button data-pb="close" class="ghost">Закрыть</button></div>`;
+    cardBody.innerHTML = html;
   }
 
   function renderScenarioCard(): void {
     const p = playback!;
+    if (p.params.real) {
+      renderRealCard();
+      return;
+    }
     const t = TARGETS[p.params.target];
     const { vImp, fx } = scenarioEffects(p);
     let html = `<div class="kind">${p.phase === "done" ? "Итог сценария" : "Сценарий удара"}</div>`;
     html += `<h2>${escapeHtml(p.name)} → ${t.name}</h2>`;
-    html += `<div class="tiles">${tile("Энергия", fmtMt(fx.energyMt), "", "important")}${tile("Скорость", `${nf(1).format(vImp)} км/с`)}${tile("Угол", `${nf(0).format(p.sc.angleDeg)}°`)}</div>`;
+    html += `<div class="tiles">${tile("Энергия", fmtMt(fx.energyMt), "", "important")}${tile("Скорость", `${nf(1).format(vImp)} км/с`)}${tile("Угол", `${nf(0).format(p.tr.angleDeg)}°`)}</div>`;
     const hiro = fx.hiroshimas;
     const cmp = fx.energyMt >= 10 ? `как ${nf(0).format(fx.energyMt / 10)} Тунгусских взрывов` : fx.energyMt >= 0.3 ? `как ${nf(1).format(fx.energyMt / 0.45)} Челябинских метеорита` : `${nf(1).format(fx.energyMt / 0.45 * 100)} % от Челябинского метеорита`;
     html += `<p>Размер ≈ ${fmtSize(p.diameterM / 1000)}. Энергия как у ${nf(0).format(hiro)} бомб «Хиросима» — ${cmp}.</p>`;
     if (p.phase === "done") {
       if (fx.airburst) html += `<div class="note important">Взорвётся в атмосфере на высоте десятков километров, как Челябинский метеорит: кратера не будет, но ударная волна выбьет стёкла в радиусе десятков километров.</div>`;
       else html += `<div class="note danger">Кратер диаметром около ${fx.craterKm! < 1 ? `${nf(0).format(fx.craterKm! * 1000)} м` : `${nf(1).format(fx.craterKm!)} км`}.</div>`;
-      if (p.latLon) html += `<table>${row("Место удара (условно)", `${nf(0).format(Math.abs(p.latLon[0]))}° ${p.latLon[0] >= 0 ? "с. ш." : "ю. ш."}, ${nf(0).format(Math.abs(p.latLon[1]))}° ${p.latLon[1] >= 0 ? "в. д." : "з. д."}`)}${row("Дата и время (UTC)", fmtUtc(p.sc.jdContact, false))}</table>`;
+      if (p.latLon) html += `<table>${row("Место удара (условно)", `${nf(0).format(Math.abs(p.latLon[0]))}° ${p.latLon[0] >= 0 ? "с. ш." : "ю. ш."}, ${nf(0).format(Math.abs(p.latLon[1]))}° ${p.latLon[1] >= 0 ? "в. д." : "з. д."}`)}${row("Дата и время (UTC)", fmtUtc(p.tr.jdContact, false))}</table>`;
     } else {
-      html += `<table>${row("Дата удара (UTC)", fmtUtc(p.sc.jdContact, false))}<tbody id="pb-live"></tbody></table>`;
+      html += `<table>${row("Дата удара (UTC)", fmtUtc(p.tr.jdContact, false))}<tbody id="pb-live"></tbody></table>`;
     }
     if (p.params.vi) {
       html += `<div class="note">Это не прогноз. Самая вероятная орбита ${escapeHtml(p.name)} проходит мимо. Этот вариант — один из ${nf(0).format(p.params.imp?.nImp ?? 1)} возможных по данным NASA Sentry, его шанс 1 из ${nf(0).format(1 / p.params.vi.ip)}.</div>`;
     } else {
       html += `<div class="note">Это игра «что если»: реальных данных о таком ударе нет. Дата подобрана как ближайший момент, когда ${t.name.toLowerCase()} оказывается у орбиты астероида.</div>`;
     }
-    const corrKm = p.sc.residualAu * AU_KM;
-    html += `<p class="secondary small">Поправка к орбите, чтобы попасть точно: ${corrKm < 1e6 ? `${nf(0).format(corrKm)} км` : `${nf(1).format(corrKm / 1e6)} млн км`}${p.sc.residualAu > 0.05 ? " — большая, сценарий маловероятен" : ""}. Место удара на поверхности условное: NASA публикует только коридор риска.</p>`;
+    const corrKm = p.tr.residualAu * AU_KM;
+    html += `<p class="secondary small">Поправка к орбите, чтобы попасть точно: ${corrKm < 1e6 ? `${nf(0).format(corrKm)} км` : `${nf(1).format(corrKm / 1e6)} млн км`}${p.tr.residualAu > 0.05 ? " — большая, сценарий маловероятен" : ""}. Место удара на поверхности условное: NASA публикует только коридор риска.</p>`;
     html += `<div class="actions"><button data-pb="again">Повторить</button><button data-pb="close" class="ghost">Закрыть сценарий</button></div>`;
     cardBody.innerHTML = html;
   }
@@ -1251,16 +1317,16 @@ async function main(): Promise<void> {
   function stepPlayback(dt: number, now: number): void {
     const p = playback!;
     if (p.phase === "fly") {
-      const rem = p.sc.jdContact - state.jd;
+      const rem = p.tr.jdContact - state.jd;
       const rate = Math.max(rem / 1.8, 20 / 86400); // exponential slow-down: ~20 s from three months out
       state.rate = rate;
-      state.jd = Math.min(p.sc.jdContact, state.jd + rate * dt);
-      if (state.jd >= p.sc.jdContact) {
+      state.jd = Math.min(p.tr.jdContact, state.jd + rate * dt);
+      if (state.jd >= p.tr.jdContact) {
         p.phase = "boom";
         p.boomStart = now;
         p.rock.visible = false;
         const t = TARGETS[p.params.target];
-        const hit = add(t.pos(state.jd), p.sc.hitDir.map((x) => x * (t.radiusKm / AU_KM)) as Vec3);
+        const hit = add(t.pos(state.jd), p.tr.hitDir.map((x) => x * (p.contactKm / AU_KM)) as Vec3);
         toV3(hit, p.flash.position);
         p.flash.visible = true;
       }
@@ -1280,9 +1346,10 @@ async function main(): Promise<void> {
     const t = TARGETS[p.params.target];
     // mark the impact point on the rotating surface of the target
     const body: THREE.Object3D = p.params.target === "moon" ? moonMesh : planetVisuals.get(p.params.target)!.body;
-    const dir = toV3(p.sc.hitDir);
+    const dir = toV3(p.tr.hitDir);
     const local = dir.applyQuaternion(body.quaternion.clone().invert()).normalize();
-    p.latLon = [(Math.asin(local.y) * 180) / Math.PI, (Math.atan2(-local.z, local.x) * 180) / Math.PI];
+    p.latLon = p.params.target === "earth" ? eclipticToLatLon(p.tr.hitDir, p.tr.jdContact)
+      : [(Math.asin(local.y) * 180) / Math.PI, (Math.atan2(-local.z, local.x) * 180) / Math.PI];
     const ring = marker(bracketTex, 0xef5b5b, 0.03);
     ring.position.copy(local).multiplyScalar(((t.radiusKm / AU_KM) * 1.01) / (body.scale.x || 1));
     body.add(ring);
@@ -1300,7 +1367,7 @@ async function main(): Promise<void> {
     const tp = t.pos(state.jd);
     const tp3 = toV3(tp);
     if (p.phase === "fly") {
-      const a = impactorPosition(p.sc, state.jd);
+      const a = p.tr.pos(state.jd);
       const a3 = toV3(a, p.rock.position);
       const u = tp3.clone().sub(a3);
       const d = u.length();
@@ -1324,19 +1391,43 @@ async function main(): Promise<void> {
     }
     if (now - pbTextTimer < 150) return;
     pbTextTimer = now;
-    const rem = p.sc.jdContact - state.jd;
-    const dKm = distance(impactorPosition(p.sc, state.jd), tp) * AU_KM;
+    const rem = p.tr.jdContact - state.jd;
+    const dKm = Math.max(0, distance(p.tr.pos(state.jd), tp) * AU_KM - t.radiusKm);
     $("#sb-title").innerHTML = p.phase === "fly"
       ? `${escapeHtml(p.name)} → ${t.name} · <span class="count">${fmtCountdown(rem)}</span>`
       : `${escapeHtml(p.name)}: удар ${t.into.replace("в ", "по ")}`;
     $("#sb-sub").textContent = p.phase === "fly"
       ? `${dKm < 1e6 ? `${nf(0).format(dKm)} км` : `${nf(1).format(dKm / 1e6)} млн км`} до цели · время ускорено, у цели замедляется`
-      : fmtUtc(p.sc.jdContact, false) + " UTC";
+      : fmtUtc(p.tr.jdContact, false) + " UTC";
     const live = document.getElementById("pb-live");
     if (live) live.innerHTML = row("До удара", fmtCountdown(rem)) + row("Расстояние", fmtKm(dKm));
   }
 
   $("#sb-stop").addEventListener("click", stopPlayback);
+
+  // real impacts list
+  const realList = $("#real-list");
+  const realItems: { params: ScenarioParams; jd: number; label: string; place: string }[] = [];
+  for (const ev of data.realImpacts) {
+    const jd = ev.track[ev.track.length - 1][0];
+    realItems.push({ jd, label: ev.des, place: REAL_EVENTS[ev.des]?.place ?? "",
+      params: { k: -1, target: "earth", real: { key: ev.des, name: ev.des, track: ev.track, fireball: ev.fireball, h: ev.h } } });
+  }
+  if (data.chelyabinsk) {
+    realItems.push({ jd: jdFromDate(new Date(`${data.chelyabinsk.date.replace(" ", "T")}Z`)), label: "Челябинский метеорит", place: REAL_EVENTS.chelyabinsk.place,
+      params: { k: -1, target: "earth", real: { key: "chelyabinsk", name: "Челябинский метеорит", fireball: data.chelyabinsk, h: null } } });
+  }
+  realItems.sort((a, b) => b.jd - a.jd);
+  for (const it of realItems) {
+    const li = document.createElement("li");
+    li.innerHTML = `<div>${escapeHtml(it.label)} · ${escapeHtml(it.place)}</div><div class="rl-sub">${fmtDay(it.jd)}</div>`;
+    li.addEventListener("click", () => {
+      closeMobilePanel();
+      startScenario(it.params);
+    });
+    realList.appendChild(li);
+  }
+  if (!realItems.length) realList.innerHTML = '<li class="secondary">Нет данных: запусти npm run data</li>';
 
   // list of scenario objects in the panel
   const impactByDes = new Map(data.impacts.map((o) => [o.des, o]));

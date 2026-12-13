@@ -46,14 +46,25 @@ PACKED_DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUV"
 
 
 def http_get(url: str, params: dict | None = None) -> bytes:
+    """GET with a small pause between calls and patient retries (JPL answers 429 when rushed)."""
+    import urllib.error
+
     full = url + ("?" + urllib.parse.urlencode(params) if params else "")
     req = urllib.request.Request(full, headers={"User-Agent": "solar-tracker/0.1"})
-    for attempt in range(3):
+    for attempt in range(6):
+        time.sleep(0.6)
         try:
             with urllib.request.urlopen(req, timeout=180) as resp:
                 return resp.read()
+        except urllib.error.HTTPError as exc:
+            if attempt == 5:
+                raise
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            wait = (int(retry_after) + 5 if retry_after and retry_after.isdigit() else 15 * (attempt + 1)) if exc.code == 429 else 3
+            print(f"  retry in {wait}s after HTTP {exc.code}", file=sys.stderr)
+            time.sleep(wait)
         except Exception as exc:  # noqa: BLE001
-            if attempt == 2:
+            if attempt == 5:
                 raise
             print(f"  retry after error: {exc}", file=sys.stderr)
             time.sleep(3)
@@ -297,6 +308,109 @@ def fetch_impact_scenarios(sentry: dict[str, dict], catalog: set[str], top: int 
     return out
 
 
+# Asteroids found before they hit Earth: Horizons has their trajectory down to the ground.
+REAL_IMPACTS = [
+    ("2008 TC3", "2008-10-04"), ("2014 AA", "2013-12-30"), ("2018 LA", "2018-05-30"),
+    ("2019 MO", "2019-06-19"), ("2022 EB5", "2022-03-08"), ("2022 WJ1", "2022-11-16"),
+    ("2023 CX1", "2023-02-10"), ("2024 BX1", "2024-01-18"), ("2024 RW1", "2024-09-01"),
+    ("2024 XA1", "2024-11-30"),
+]
+FIREBALL = "https://ssd-api.jpl.nasa.gov/fireball.api"
+
+
+def tdb_minus_utc_days(jd: float) -> float:
+    """TDB - UTC (≈ TT - UTC) for the 2008-2026 range, in days."""
+    leaps = [(2454832.5, 34), (2456109.5, 35), (2457204.5, 36), (2457754.5, 37)]  # 2009, 2012-07, 2015-07, 2017
+    n = 33
+    for start, value in leaps:
+        if jd >= start:
+            n = value
+    return (n + 32.184) / 86400
+
+
+def horizons_track(des: str, start: str) -> list[list[float]]:
+    """Geocentric ecliptic positions (AU) from `start` until the ephemeris ends at impact.
+
+    Coarse 10-minute samples for days, then 5-second samples for the last 3 hours
+    (Horizons takes a plain count as "that many equal steps").
+    Times are converted to UTC JD.
+    """
+    import re
+    from datetime import timedelta
+
+    def query(t0: str, t1: str, step: str) -> list[list[float]] | str:
+        return horizons_vectors(f"DES={des};", t0, t1, step)
+
+    first = query(start, (datetime.fromisoformat(start) + timedelta(days=6)).strftime("%Y-%m-%d"), "10m")
+    if isinstance(first, str):
+        m = re.search(r"after A\.D\. (\d{4}-[A-Z]{3}-\d{2} \d{2}:\d{2}:\d{2})", first)
+        if not m:
+            raise RuntimeError(f"{des}: {first.strip().splitlines()[-1]}")
+        end = datetime.strptime(m.group(1).title(), "%Y-%b-%d %H:%M:%S")
+        coarse = query(start, (end - timedelta(hours=3)).strftime("%Y-%m-%d %H:%M"), "10m")
+        fine = query((end - timedelta(hours=3)).strftime("%Y-%m-%d %H:%M"), (end - timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S"), "2160")  # 2160 equal steps = 5 s
+        if isinstance(coarse, str) or isinstance(fine, str):
+            raise RuntimeError(f"{des}: track query failed")
+        rows = coarse + fine
+    else:
+        rows = first
+    out = []
+    for jd_tdb, x, y, z in rows:
+        out.append([round(jd_tdb - tdb_minus_utc_days(jd_tdb), 7), x, y, z])
+    return out
+
+
+def fetch_fireballs() -> list[dict]:
+    """All CNEOS fireballs with a location since 2008, in one request."""
+    data = get_json(FIREBALL, {"date-min": "2008-01-01", "req-loc": "true"})
+    idx = {f: n for n, f in enumerate(data["fields"])}
+    out = []
+    for r in data.get("data", []):
+        out.append({
+            "date": r[idx["date"]],
+            "lat": float(r[idx["lat"]]) * (1 if r[idx["lat-dir"]] == "N" else -1),
+            "lon": float(r[idx["lon"]]) * (1 if r[idx["lon-dir"]] == "E" else -1),
+            "alt": num(r[idx["alt"]]), "vel": num(r[idx["vel"]]), "energyKt": num(r[idx["impact-e"]]),
+        })
+    return out
+
+
+def fetch_real_impacts(fireballs: list[dict]) -> list[dict]:
+    print("Fetching real impacts (Horizons tracks, CNEOS fireballs)...")
+    out = []
+    for des, start in REAL_IMPACTS:
+        try:
+            track = horizons_track(des, start)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  {des}: {exc}")
+            continue
+        end_jd = track[-1][0]
+        day = datetime(2000, 1, 1) + timedelta_days(end_jd - 2451544.5)
+        # the fireball record within 2 hours of the end of the track, if the sensors saw it
+        fireball = None
+        for f in fireballs:
+            dt = abs((datetime.fromisoformat(f["date"]) - day).total_seconds())
+            if dt < 7200 and (fireball is None or dt < fireball[0]):
+                fireball = (dt, f)
+        fireball = fireball[1] if fireball else None
+        sb = get_json("https://ssd-api.jpl.nasa.gov/sbdb.api", {"sstr": des, "discovery": "true", "phys-par": "true"})
+        h = None
+        for par in sb.get("phys_par", []):
+            if par.get("name") == "H":
+                h = num(par.get("value"))
+        out.append({
+            "des": des, "track": [[r[0], round(r[1], 12), round(r[2], 12), round(r[3], 12)] for r in track],
+            "fireball": fireball, "h": h, "discovery": (sb.get("discovery") or {}).get("date"),
+        })
+        print(f"  {des}: {len(track)} samples, fireball {'yes' if fireball else 'no'}")
+    return out
+
+
+def timedelta_days(days: float):
+    from datetime import timedelta
+    return timedelta(days=days)
+
+
 # major moons: Horizons id, key, parent planet, mean radius km
 MOONS = [
     ("401", "phobos", "mars", 11.08), ("402", "deimos", "mars", 6.2),
@@ -351,6 +465,13 @@ def main() -> None:
     info["sentry"] = {des: sentry[des] for des in info["pdes"] if des in sentry}
     impacts = fetch_impact_scenarios(sentry, set(info["pdes"]))
     (OUT_DIR / "impacts.json").write_text(json.dumps(impacts, separators=(",", ":")), encoding="utf-8")
+    fireballs = fetch_fireballs()
+    print(f"  {len(fireballs)} fireballs with locations")
+    real = fetch_real_impacts(fireballs)
+    (OUT_DIR / "real_impacts.json").write_text(json.dumps(real, separators=(",", ":")), encoding="utf-8")
+    chelyabinsk = next((f for f in fireballs if f["date"].startswith("2013-02-15 03:")), None)
+    if chelyabinsk:
+        (OUT_DIR / "chelyabinsk_fireball.json").write_text(json.dumps(chelyabinsk), encoding="utf-8")
     moons = fetch_moons(ref_jd)
     (OUT_DIR / "moons.json").write_text(json.dumps(moons, separators=(",", ":")), encoding="utf-8")
     spacecraft = fetch_spacecraft(now)

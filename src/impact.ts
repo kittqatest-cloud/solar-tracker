@@ -60,7 +60,7 @@ export function impactorPosition(s: ImpactScenario, jd: number): Vec3 {
  * Build a path that reaches the target at jdAim. impactParameter is the miss distance of the
  * aim point from the target centre as a fraction of its radius (0 = dead centre; 0.7 ≈ 45°).
  */
-export function buildImpact(nominal: Elements, target: TargetFn, jdAim: number, radiusAu: number, impactParameter = 0.7): ImpactScenario {
+export function buildImpact(nominal: Elements, target: TargetFn, jdAim: number, radiusAu: number, impactParameter = 0.7, aimPoint?: Vec3): ImpactScenario {
   const pT = target(jdAim);
   const eStar = nearestE(nominal, pT);
   const mStar = eStar - nominal.e * Math.sin(eStar);
@@ -75,7 +75,8 @@ export function buildImpact(nominal: Elements, target: TargetFn, jdAim: number, 
   let perp = cross(vRel, [0, 0, 1]);
   if (len(perp) < 1e-12) perp = cross(vRel, [1, 0, 0]);
   perp = scale(perp, (impactParameter * radiusAu) / len(perp));
-  const aim = add(residual, perp);
+  // aimPoint: a known point relative to the target centre (a real impact site) instead of an offset
+  const aim = add(residual, aimPoint ?? perp);
   const vRelAuDay = len(vRel);
   // spread the correction over a period that grows with its size (at least 20 days)
   const blendDays = Math.max(20, Math.min(400, (len(residual) / Math.max(vRelAuDay, 1e-6)) * 40));
@@ -149,4 +150,82 @@ export function impactEffects(diameterM: number, speedKms: number, angleDeg: num
     craterKm = dtcKm * 1.25 < dc ? dtcKm * 1.25 : (1.17 * dtcKm ** 1.13) / dc ** 0.13;
   }
   return { energyMt: e, airburst, craterKm, hiroshimas: e / 0.015 };
+}
+
+
+// ---------- one interface for scenario paths and real tracks ----------
+
+export interface Trajectory {
+  pos(jd: number): Vec3; // heliocentric ecliptic AU
+  jdStart: number;
+  jdContact: number;
+  hitDir: Vec3; // unit, target centre -> contact point
+  vRelKms: number;
+  angleDeg: number;
+  residualAu: number; // 0 for real tracks
+}
+
+export function scenarioTrajectory(s: ImpactScenario, lead: number): Trajectory {
+  return {
+    pos: (jd) => impactorPosition(s, jd), jdStart: s.jdContact - lead, jdContact: s.jdContact,
+    hitDir: s.hitDir, vRelKms: s.vRelKms, angleDeg: s.angleDeg, residualAu: s.residualAu,
+  };
+}
+
+/**
+ * A real track from JPL Horizons: geocentric samples [jdUtc, x, y, z] (AU) that end at impact.
+ * contactRadiusAu is where the fireball is drawn (Earth radius plus the burst altitude).
+ */
+export function trackTrajectory(trackIn: number[][], earthAt: TargetFn, contactRadiusAu: number): Trajectory {
+  // some Horizons tracks stop a few thousand km up: continue the last motion in a straight line
+  const track = trackIn.slice();
+  const lastR = (r: number[]) => Math.hypot(r[1], r[2], r[3]);
+  if (lastR(track[track.length - 1]) > contactRadiusAu && track.length > 1) {
+    const a = track[track.length - 2], b = track[track.length - 1];
+    const dt = b[0] - a[0];
+    const v = [(b[1] - a[1]) / dt, (b[2] - a[2]) / dt, (b[3] - a[3]) / dt];
+    const step = 5 / 86400;
+    let cur = b;
+    for (let i = 0; i < 720 && lastR(cur) > contactRadiusAu; i++) {
+      const next = [cur[0] + step, cur[1] + v[0] * step, cur[2] + v[1] * step, cur[3] + v[2] * step];
+      if (lastR(next) > lastR(cur)) break; // moving away: a near miss, stop at the closest point
+      track.push(next);
+      cur = next;
+    }
+  }
+  const geo = (jd: number): Vec3 => {
+    if (jd <= track[0][0]) return [track[0][1], track[0][2], track[0][3]];
+    const last = track[track.length - 1];
+    if (jd >= last[0]) return [last[1], last[2], last[3]];
+    let lo = 0, hi = track.length - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (track[mid][0] <= jd) lo = mid; else hi = mid;
+    }
+    const a = track[lo], b = track[hi];
+    const t = (jd - a[0]) / (b[0] - a[0]);
+    return [a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t];
+  };
+  // first sample inside the contact sphere, refined by bisection
+  let k = track.findIndex((r) => Math.hypot(r[1], r[2], r[3]) <= contactRadiusAu);
+  if (k <= 0) k = track.length - 1;
+  let lo = track[Math.max(0, k - 1)][0], hi = track[k][0];
+  for (let i = 0; i < 50; i++) {
+    const mid = (lo + hi) / 2;
+    if (len(geo(mid)) > contactRadiusAu) lo = mid; else hi = mid;
+  }
+  const jdContact = hi;
+  const h = 2 / 86400;
+  const v = scale(sub(geo(jdContact), geo(jdContact - h)), 1 / h); // AU/day
+  const r = geo(jdContact);
+  const hitDir = scale(r, 1 / len(r));
+  const vDir = scale(v, 1 / len(v));
+  const cosToNormal = -(vDir[0] * hitDir[0] + vDir[1] * hitDir[1] + vDir[2] * hitDir[2]);
+  return {
+    pos: (jd) => add(earthAt(jd), geo(Math.min(jd, jdContact))),
+    jdStart: track[0][0], jdContact, hitDir,
+    vRelKms: (len(v) * AU_KM) / 86400,
+    angleDeg: (Math.asin(Math.min(1, Math.max(-1, cosToNormal))) * 180) / Math.PI,
+    residualAu: 0,
+  };
 }

@@ -174,6 +174,10 @@ details label.range input { flex: 1; }
 .help-card .actions button { background: #f2f3f5; color: #111; font-weight: 500; }
 
 /* ---------- impact scenarios ---------- */
+#real-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4px; }
+#real-list li { background: var(--row); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
+#real-list li:hover { background: var(--row-hover); }
+#real-list .rl-sub { font-size: 12px; color: var(--secondary); }
 #impact-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4px; }
 #impact-list li { display: flex; gap: 10px; align-items: center; background: var(--row); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
 #impact-list li:hover { background: var(--row-hover); }

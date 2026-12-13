@@ -38,6 +38,19 @@ export const ROTATION: Record<string, Rotation> = {
   neptune: { ra: 299.36, dec: 43.46, w0: 249.978, wd: 541.1397757 },
 };
 
+/** Latitude and longitude (degrees, east positive) of a direction from Earth's centre given in ecliptic coordinates. */
+export function eclipticToLatLon(dir: [number, number, number], jd: number): [number, number] {
+  const v = new THREE.Vector3(dir[0], dir[2], -dir[1]).applyQuaternion(orientation("earth", jd).invert()).normalize();
+  return [(Math.asin(v.y) * 180) / Math.PI, (Math.atan2(-v.z, v.x) * 180) / Math.PI];
+}
+
+/** Inverse of eclipticToLatLon: unit direction (ecliptic) of a place on Earth at a given time. */
+export function latLonToEcliptic(latDeg: number, lonDeg: number, jd: number): [number, number, number] {
+  const la = (latDeg * Math.PI) / 180, lo = (lonDeg * Math.PI) / 180;
+  const v = new THREE.Vector3(Math.cos(la) * Math.cos(lo), Math.sin(la), -Math.cos(la) * Math.sin(lo)).applyQuaternion(orientation("earth", jd));
+  return [v.x, -v.z, v.y];
+}
+
 /** Orientation of a body: local +y is the north pole, local +x the prime meridian. */
 export function orientation(id: string, jd: number, out = new THREE.Quaternion()): THREE.Quaternion {
   const r = ROTATION[id];

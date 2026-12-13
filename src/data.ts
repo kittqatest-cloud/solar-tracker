@@ -75,6 +75,22 @@ export interface ImpactObject {
   vis: VirtualImpactor[];
 }
 
+export interface Fireball {
+  date: string; // UTC
+  lat: number;
+  lon: number; // east positive
+  alt: number | null; // km
+  vel: number | null; // km/s
+  energyKt: number | null; // estimated impact energy
+}
+
+export interface RealImpact {
+  des: string;
+  track: number[][]; // [jdUtc, x, y, z] geocentric ecliptic AU, ends at impact
+  fireball: Fireball | null;
+  h: number | null;
+}
+
 export interface AppData {
   meta: Meta;
   elems: Float32Array;
@@ -84,6 +100,8 @@ export interface AppData {
   stars: number[][];
   moons: MoonData[];
   impacts: ImpactObject[];
+  realImpacts: RealImpact[];
+  chelyabinsk: Fireball | null;
 }
 
 const base = `${import.meta.env.BASE_URL}data/`;
@@ -95,7 +113,7 @@ async function json<T>(file: string): Promise<T> {
 }
 
 export async function loadData(): Promise<AppData> {
-  const [meta, info, approaches, spacecraft, stars, moons, impacts, bin] = await Promise.all([
+  const [meta, info, approaches, spacecraft, stars, moons, impacts, realImpacts, chelyabinsk, bin] = await Promise.all([
     json<Meta>("meta.json"),
     json<NeoInfo>("neo_info.json"),
     json<Approach[]>("approaches.json"),
@@ -103,10 +121,12 @@ export async function loadData(): Promise<AppData> {
     json<number[][]>("sky_stars.json").catch(() => []),
     json<MoonData[]>("moons.json").catch(() => []),
     json<ImpactObject[]>("impacts.json").catch(() => []),
+    json<RealImpact[]>("real_impacts.json").catch(() => []),
+    json<Fireball>("chelyabinsk_fireball.json").catch(() => null),
     fetch(base + "neo.bin").then((r) => {
       if (!r.ok) throw new Error(`neo.bin: HTTP ${r.status}`);
       return r.arrayBuffer();
     }),
   ]);
-  return { meta, info, approaches, spacecraft, stars, moons, impacts, elems: new Float32Array(bin) };
+  return { meta, info, approaches, spacecraft, stars, moons, impacts, realImpacts, chelyabinsk, elems: new Float32Array(bin) };
 }
