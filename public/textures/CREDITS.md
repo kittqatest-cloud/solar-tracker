@@ -36,3 +36,7 @@ map above and gives black-and-white mosaics the colour of the light map.
 pale_blue_dot.jpg: "Pale Blue Dot Revisited" (PIA23645), Voyager 1, 14 February 1990, reprocessed 2020,
 NASA/JPL-Caltech, public domain (via Wikimedia Commons). The quote shown with it is from Carl Sagan,
 "Pale Blue Dot" (1994).
+
+../audio/pale_blue_dot_ru.mp3: the Russian translation of that line, read by a synthetic voice
+(Microsoft Edge neural text-to-speech, ru-RU-DmitryNeural, recorded with the edge-tts tool). It is a
+generic narrator voice, not an imitation of Carl Sagan.

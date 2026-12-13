@@ -28,6 +28,32 @@ export class SpaceAudio {
     this.apply();
   }
 
+  private clips = new Map<string, Promise<ArrayBuffer>>();
+
+  /** Start downloading a recorded clip early, so it is ready when its moment comes. */
+  preload(url: string): void {
+    if (!this.clips.has(url)) this.clips.set(url, fetch(url).then((r) => r.arrayBuffer()));
+  }
+
+  /** Play a recorded narration over lowered music; resolves when it ends (at once if sound is off). */
+  async narrate(url: string): Promise<void> {
+    if (!this.enabled || !this.ctx || !this.master) return;
+    this.preload(url);
+    const data = await this.clips.get(url)!;
+    const buffer = await this.ctx.decodeAudioData(data.slice(0));
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    const gain = this.ctx.createGain();
+    gain.gain.value = 1.15;
+    src.connect(gain).connect(this.master);
+    this.duck(true);
+    await new Promise<void>((done) => {
+      src.onended = () => done();
+      src.start();
+    });
+    this.duck(false);
+  }
+
   /** Lower the music under a narrator, or bring it back. */
   duck(on: boolean): void {
     if (!this.ctx || !this.musicBus) return;

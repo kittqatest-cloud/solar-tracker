@@ -2521,8 +2521,8 @@ const audio = new SpaceAudio();
 // sound may start only inside a tap on phones: the intro calls back from its buttons and the skip tap
 const introDone: Promise<IntroChoice> = showIntro(document.body, {
   onGesture: () => audio.start(),
-  soundOn: () => audio.enabled,
-  duck: (on) => audio.duck(on),
+  narrate: (url) => audio.narrate(url),
+  preload: (url) => audio.preload(url),
 });
 // and if the intro was left some other way, the first tap anywhere starts it
 document.addEventListener("pointerdown", () => audio.start(), { once: true, capture: true });
