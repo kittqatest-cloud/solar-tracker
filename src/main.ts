@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { AsteroidCloud } from "./asteroids";
+import { SpaceAudio } from "./audio";
+import { type IntroChoice, showIntro } from "./intro";
 import {
   CLASS_TEXT, DEEP_PROBES, FAR_GROUPS, MISSION_INFO, moonGeocentric, PLANET_FACTS, PLANET_GENITIVE, REAL_EVENTS, SATELLITES, SEARCH_ALIASES, spacecraftGeocentric, TELESCOPES,
 } from "./bodies";
@@ -459,7 +461,7 @@ async function main(): Promise<void> {
     group.add(m, l);
     scene.add(group);
     bodies.push({ sel: { kind: "mcraft", id: c.id }, name: c.name, radius: 0, group, marker: m, label: l,
-      parent: c.center === "mars" || c.center === "jupiter" ? c.center : c.center === "moon" ? null : null });
+      parent: c.center === "mars" || c.center === "jupiter" ? c.center : c.center === "moon" ? "earth" : null });
   }
 
   // which 3D model a selection has (telescopes, mission spacecraft, crewed stations)
@@ -1761,6 +1763,9 @@ async function main(): Promise<void> {
         const hit = add(t.pos(state.jd), p.tr.hitDir.map((x) => x * (p.contactKm / AU_KM)) as Vec3);
         toV3(hit, p.flash.position);
         p.flash.visible = true;
+        // louder and longer for bigger impacts (log scale: ~1 kt quiet, ~1000 Mt full)
+        const mt = scenarioEffects(p).fx.energyMt;
+        audio.impact((Math.log10(Math.max(mt, 1e-3)) + 3) / 6);
       }
     } else if (p.phase === "boom") {
       const t = (now - p.boomStart) / 1000;
@@ -1958,7 +1963,22 @@ async function main(): Promise<void> {
     select(null);
     flyTo({ kind: "sun" }, 4.2);
   }
-  if (!localStorage.getItem("helpSeen")) openHelp();
+  // after the start screen: the guide on request, or on the first visit
+  void introDone.then((choice) => {
+    if (choice === "help" || !localStorage.getItem("helpSeen")) openHelp();
+  });
+
+  // music and sounds
+  const soundBtn = $("#btn-sound");
+  const speakerOn = '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2 6h3l4-3v10L5 10H2z" fill="currentColor"/><path d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.5a6 6 0 0 1 0 9" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round"/></svg>';
+  const speakerOff = '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M2 6h3l4-3v10L5 10H2z" fill="currentColor"/><path d="m11 6 4 4m0-4-4 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+  const syncSound = () => (soundBtn.innerHTML = audio.enabled ? speakerOn : speakerOff);
+  syncSound();
+  soundBtn.addEventListener("click", () => {
+    audio.toggle();
+    audio.start();
+    syncSound();
+  });
 
   // ---------- missions ----------
 
@@ -2185,6 +2205,45 @@ async function main(): Promise<void> {
     }
   });
 
+  // ---------- label decluttering ----------
+
+  const hiddenLabels = new Set<CSS2DObject>();
+  let declutterTimer = 0;
+  function labelPriority(sel: Selection): number {
+    switch (sel.kind) {
+      case "sun": return 95;
+      case "planet": return 90;
+      case "moon": return 80;
+      case "probe": return 60;
+      case "craft": case "mcraft": case "orb": return 50;
+      case "sat": return 45;
+      default: return 30;
+    }
+  }
+  function declutterLabels(): void {
+    for (const l of hiddenLabels) l.visible = true;
+    hiddenLabels.clear();
+    const w = window.innerWidth, h = window.innerHeight;
+    const items: { l: CSS2DObject; pr: number }[] = [];
+    if (selGroup.visible && selLabel.visible && selLabel.element.textContent) items.push({ l: selLabel, pr: 100 });
+    for (const b of bodies) if (b.group.visible && b.label.visible) items.push({ l: b.label, pr: labelPriority(b.sel) });
+    for (const r of regionLabels) if (r.l.visible) items.push({ l: r.l, pr: 70 });
+    for (const m of landingMarks.values()) if (m.label.visible) items.push({ l: m.label, pr: 35 });
+    items.sort((a, b) => b.pr - a.pr);
+    const placed: [number, number, number, number][] = [];
+    const v = new THREE.Vector3();
+    for (const it of items) {
+      it.l.getWorldPosition(v).project(camera);
+      if (v.z > 1 || Math.abs(v.x) > 1.2 || Math.abs(v.y) > 1.2) continue;
+      const sx = ((v.x + 1) / 2) * w, sy = ((1 - v.y) / 2) * h;
+      const tw = (it.l.element.textContent?.length ?? 4) * 7 + 8;
+      const rect: [number, number, number, number] = [sx + 6, sy - 9, sx + 10 + tw, sy + 9];
+      const hit = placed.some((r) => rect[0] < r[2] && rect[2] > r[0] && rect[1] < r[3] && rect[3] > r[1]);
+      if (hit) hiddenLabels.add(it.l);
+      else placed.push(rect);
+    }
+  }
+
   // ---------- frame loop ----------
 
   const tmpV = new THREE.Vector3();
@@ -2216,6 +2275,20 @@ async function main(): Promise<void> {
       const nearEarth = camera.position.distanceTo(sats.cloud.points.position) < 0.02;
       const nearToday = Math.abs(jd - sats.cloud.refJd) < 30;
       sats.cloud.points.visible = satLayerOn && nearEarth && nearToday;
+    }
+    // dense clouds and dust fade with distance, so belts stay belts instead of a white blur
+    {
+      const cd = camera.position.length();
+      const fade = (k: number, lo: number, hi = 1) => Math.min(hi, Math.max(lo, k / cd));
+      cloud.material.uniforms.uAlpha.value = fade(2.5, 0.05);
+      cloud.material.uniforms.uSizeScale.value = Number($<HTMLInputElement>("#rng-size").value) * fade(6, 0.55);
+      if (far.belt) {
+        far.belt.material.uniforms.uAlpha.value = fade(far.beltFull ? 0.6 : 1.6, 0.015, 0.9);
+        far.belt.material.uniforms.uSizeScale.value = (far.beltFull ? 0.45 : 0.6) * fade(5, 0.5);
+      }
+      if (far.outer) far.outer.material.uniforms.uAlpha.value = fade(12, 0.4);
+      (beltDust.material as THREE.ShaderMaterial).uniforms.uOpacity.value = 0.22 * fade(3, 0.12);
+      (kuiperDust.material as THREE.ShaderMaterial).uniforms.uOpacity.value = 0.18 * fade(80, 0.25);
     }
     const yearsFromJ2000 = (jd - 2_451_545) / 365.25;
     beltDust.rotation.y = (yearsFromJ2000 / 4.6) * Math.PI * 2;
@@ -2397,6 +2470,12 @@ async function main(): Promise<void> {
     }
 
     renderer.render(scene, camera);
+    // labels must not pile up: keep the most important one where they overlap
+    if (now - declutterTimer > 120) {
+      declutterTimer = now;
+      declutterLabels();
+    }
+    for (const l of hiddenLabels) l.visible = false;
     labels.render(scene, camera);
     requestAnimationFrame(frame);
   }
@@ -2409,6 +2488,13 @@ async function main(): Promise<void> {
 if ("serviceWorker" in navigator && import.meta.env.PROD) {
   void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);
 }
+
+// the start screen runs while the catalogue loads underneath
+const audio = new SpaceAudio();
+const introDone: Promise<IntroChoice> = showIntro(document.body).then((choice) => {
+  audio.start(); // the click is the gesture browsers need before playing sound
+  return choice;
+});
 
 main().catch((err: unknown) => {
   $("#loading").classList.add("error");

@@ -163,6 +163,27 @@ details label.range input { flex: 1; }
 #mo-stage canvas { display: block; touch-action: none; }
 .model-loading { padding: 40px 0; text-align: center; color: var(--secondary); font-size: 13px; }
 
+/* ---------- start screen ---------- */
+#intro { position: fixed; inset: 0; z-index: 60; background: #000; transition: opacity 0.2s; }
+#intro canvas { position: absolute; inset: 0; display: block; }
+.intro-text { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; padding: 60px 20px 7vh; pointer-events: none; background: linear-gradient(transparent, rgba(0, 0, 0, 0.88) 45%); }
+.intro-title { font-size: clamp(30px, 6vw, 56px); font-weight: 600; letter-spacing: 0.02em; color: #fff; text-shadow: 0 2px 20px #000; }
+.intro-sub { max-width: 620px; margin: 10px auto 22px; color: #c3c8d0; font-size: 15px; text-shadow: 0 1px 8px #000; }
+.intro-actions { display: flex; gap: 10px; justify-content: center; pointer-events: auto; flex-wrap: wrap; }
+.intro-actions button { font-size: 16px; padding: 12px 22px; border-radius: 12px; }
+#intro-start { background: #f2f3f5; color: #111; font-weight: 600; }
+#intro-help { background: rgba(32, 35, 39, 0.85); }
+.intro-note { margin-top: 16px; font-size: 12px; color: #7f8590; }
+#intro.leaving .intro-text, #intro.leaving #intro-here { opacity: 0; transition: opacity 0.5s; }
+#intro-here { position: absolute; left: 0; top: 0; pointer-events: none; color: #fff; display: flex; flex-direction: column; align-items: flex-start; }
+#intro-here .ring {
+  position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border: 2px solid #f5a524; border-radius: 50%;
+  animation: here 1.8s ease-out infinite;
+}
+#intro-here b { margin: -30px 0 0 16px; font-size: 16px; font-weight: 600; color: #f7c15e; text-shadow: 0 1px 6px #000; white-space: nowrap; }
+#intro-here span:last-child { margin-left: 16px; font-size: 12px; color: #c3c8d0; text-shadow: 0 1px 6px #000; }
+@keyframes here { 0% { transform: scale(0.6); opacity: 1; } 100% { transform: scale(2.4); opacity: 0; } }
+
 /* ---------- help ---------- */
 #help-open-2 { font-weight: 600; font-size: 15px; }
 .help-open { width: 100%; margin-bottom: 10px; background: #2c3138; font-weight: 500; }

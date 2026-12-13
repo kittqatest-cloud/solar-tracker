@@ -16,7 +16,8 @@ uniform float uPixelRatio;
 uniform float uSizeScale;
 uniform float uCompMode; // 1: colour by composition instead of orbit class
 uniform float uPalette;
-uniform float uHMax;     // show only objects brighter than this (the share slider)  // 0 near-Earth classes, 1 outer groups, 2 main belt
+uniform float uHMax;
+uniform float uAlpha;    // fades dense clouds when seen from far away     // show only objects brighter than this (the share slider)  // 0 near-Earth classes, 1 outer groups, 2 main belt
 varying vec3 vColor;
 varying vec3 vSunV;   // view-space direction to the Sun
 varying float vSize;  // point size in pixels
@@ -67,8 +68,8 @@ void main() {
   if (uPalette > 1.5) {
     vColor = vec3(0.62, 0.63, 0.68); // main belt
   } else if (uPalette > 0.5) {
-    vColor = cls < 0.5 ? vec3(1.0, 0.62, 0.3)   // Hildas
-           : cls < 1.5 ? vec3(0.45, 0.9, 0.5)   // Jupiter Trojans
+    vColor = cls < 0.5 ? vec3(0.85, 0.62, 0.42)  // Hildas
+           : cls < 1.5 ? vec3(0.5, 0.78, 0.55)  // Jupiter Trojans
            : cls < 2.5 ? vec3(0.8, 0.6, 1.0)    // Centaurs
            : vec3(0.45, 0.7, 1.0);              // Kuiper belt and beyond
   }
@@ -90,6 +91,7 @@ varying vec3 vColor;
 varying vec3 vSunV;
 varying float vSize;
 varying float vSeed;
+uniform float uAlpha;
 float h1(float n) { return fract(sin(n) * 43758.5453); }
 float n2(vec2 p, float s) {
   vec2 i = floor(p), f = fract(p);
@@ -105,7 +107,7 @@ void main() {
   if (vSize < 9.0) {
     // far away: a soft coloured dot (colour = orbit class)
     if (d > 1.0) discard;
-    float alpha = smoothstep(1.0, 0.25, d);
+    float alpha = smoothstep(1.0, 0.25, d) * uAlpha;
     gl_FragColor = vec4(vColor, alpha);
     return;
   }
@@ -168,6 +170,7 @@ export class AsteroidCloud {
         uCompMode: { value: 0 },
         uPalette: { value: 0 },
         uHMax: { value: 99 },
+        uAlpha: { value: 1 },
       },
       transparent: true,
       depthWrite: false,
