@@ -23,6 +23,7 @@ export interface NeoInfo {
   moid: (number | null)[];
   cls: string[];
   sentry: Record<string, SentryEntry>;
+  spec?: (string | null)[]; // spectral class, when observed
 }
 
 export interface Approach {

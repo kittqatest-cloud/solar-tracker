@@ -8,11 +8,13 @@ const vertexShader = /* glsl */ `
 attribute vec3 aElem1;  // a, e, i
 attribute vec3 aElem2;  // node, peri, M at ref epoch
 attribute vec2 aExtra;  // H, flags
+attribute float aComp;  // composition group: 0 unknown, 1 C, 2 S, 3 X, 4 V
 uniform float uDt;      // days since ref epoch
 uniform vec4 uClassOn;  // APO, AMO, ATE, IEO
 uniform float uPhaOnly;
 uniform float uPixelRatio;
 uniform float uSizeScale;
+uniform float uCompMode; // 1: colour by composition instead of orbit class
 varying vec3 vColor;
 varying vec3 vSunV;   // view-space direction to the Sun
 varying float vSize;  // point size in pixels
@@ -60,6 +62,15 @@ void main() {
          : cls < 2.5 ? vec3(1.0, 0.6, 0.3)
          : vec3(0.85, 0.55, 1.0);
   vColor = pha > 0.5 ? vec3(1.0, 0.28, 0.28) : c;
+  if (uCompMode > 0.5) {
+    vColor = aComp < 0.5 ? vec3(0.22)
+           : aComp < 1.5 ? vec3(0.45, 0.55, 0.75)
+           : aComp < 2.5 ? vec3(0.85, 0.7, 0.45)
+           : aComp < 3.5 ? vec3(0.8, 0.82, 0.86)
+           : vec3(0.75, 0.45, 0.65);
+    if (aComp > 0.5) vSize = max(vSize, 5.0 * uPixelRatio);
+    gl_PointSize = vSize;
+  }
 }`;
 
 const fragmentShader = /* glsl */ `
@@ -116,7 +127,7 @@ export class AsteroidCloud {
   readonly count: number;
   private readonly stride: number;
 
-  constructor(private readonly elems: Float32Array, stride: number, private readonly refJd: number) {
+  constructor(private readonly elems: Float32Array, stride: number, private readonly refJd: number, comp?: Float32Array) {
     this.stride = stride;
     this.count = Math.floor(elems.length / stride);
     const e1 = new Float32Array(this.count * 3);
@@ -134,6 +145,7 @@ export class AsteroidCloud {
     geom.setAttribute("aElem1", new THREE.BufferAttribute(e1, 3));
     geom.setAttribute("aElem2", new THREE.BufferAttribute(e2, 3));
     geom.setAttribute("aExtra", new THREE.BufferAttribute(ex, 2));
+    geom.setAttribute("aComp", new THREE.BufferAttribute(comp ?? new Float32Array(this.count), 1));
     this.material = new THREE.ShaderMaterial({
       vertexShader,
       fragmentShader,
@@ -143,6 +155,7 @@ export class AsteroidCloud {
         uPhaOnly: { value: 0 },
         uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
         uSizeScale: { value: 1 },
+        uCompMode: { value: 0 },
       },
       transparent: true,
       depthWrite: false,

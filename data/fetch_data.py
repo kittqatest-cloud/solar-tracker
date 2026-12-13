@@ -108,7 +108,7 @@ def designation(readable: str) -> str:
 def fetch_sbdb_info() -> dict[str, dict]:
     print("Fetching NEO physical data from JPL SBDB...")
     data = get_json(SBDB_QUERY, {
-        "fields": "pdes,full_name,diameter,albedo,pha,moid,class",
+        "fields": "pdes,full_name,diameter,albedo,pha,moid,class,spec_B,spec_T",
         "sb-group": "neo", "sb-kind": "a",
     })
     idx = {f: n for n, f in enumerate(data["fields"])}
@@ -121,6 +121,8 @@ def fetch_sbdb_info() -> dict[str, dict]:
             "pha": row[idx["pha"]] == "Y",
             "moid": num(row[idx["moid"]]),
             "cls": row[idx["class"]],
+            # spectral class (SMASSII, else Tholen): what the surface is made of
+            "spec": row[idx["spec_B"]] or row[idx["spec_T"]],
         }
     print(f"  {len(out)} objects")
     return out
@@ -130,7 +132,7 @@ def fetch_neos(ref_jd: float, sbdb: dict[str, dict]) -> tuple[bytes, dict, int]:
     print("Fetching NEO orbits from MPC...")
     text = http_get(MPC_NEA).decode("ascii", errors="replace")
     records = bytearray()
-    info = {"name": [], "pdes": [], "diameter": [], "albedo": [], "moid": [], "cls": []}
+    info = {"name": [], "pdes": [], "diameter": [], "albedo": [], "moid": [], "cls": [], "spec": []}
     skipped = 0
     for line in text.splitlines():
         if len(line) < 194:
@@ -163,6 +165,7 @@ def fetch_neos(ref_jd: float, sbdb: dict[str, dict]) -> tuple[bytes, dict, int]:
         info["albedo"].append(extra.get("albedo"))
         info["moid"].append(extra.get("moid"))
         info["cls"].append(cls)
+        info["spec"].append(extra.get("spec"))
     count = len(info["pdes"])
     matched = sum(1 for p in info["pdes"] if p in sbdb)
     print(f"  {count} objects packed ({matched} matched in SBDB), {skipped} skipped")

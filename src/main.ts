@@ -7,6 +7,9 @@ import {
 } from "./bodies";
 import { type Approach, type Fireball, type ImpactObject, loadData, type MoonData, type VirtualImpactor } from "./data";
 import { bestImpactDate, buildImpact, impactEffects, scenarioTrajectory, trackTrajectory, type Trajectory } from "./impact";
+import {
+  asteroidMassKg, COMPOSITION, compGroup, deflect, type Deflection, HUBBLE_MISSIONS, type Landing, MOON_LANDINGS, SAMPLE_MISSIONS,
+} from "./missions";
 import { loadModel, ModelViewer, MODEL_FILES } from "./modelViewer";
 import {
   AU_KM, dateFromJd, diameterFromH, distance, jdFromDate, K_GAUSS, LD_AU, orbitPath, periodDays,
@@ -298,6 +301,21 @@ async function main(): Promise<void> {
   }
   scene.add(moonOrbit);
 
+  // landing sites on the Moon, in its rotating frame (selenographic: +x faces Earth, east toward -z)
+  const landingMarks = new Map<string, { mark: THREE.Sprite; label: CSS2DObject; local: THREE.Vector3 }>();
+  for (const l of MOON_LANDINGS) {
+    const la = (l.lat * Math.PI) / 180, lo = (l.lon * Math.PI) / 180;
+    const local = new THREE.Vector3(Math.cos(la) * Math.cos(lo), Math.sin(la), -Math.cos(la) * Math.sin(lo));
+    const mark = marker(discTex, 0xf5a524, 0.008);
+    mark.position.copy(local).multiplyScalar(MOON_RADIUS * 1.004);
+    const lab = label(l.label, "landing");
+    lab.position.copy(mark.position);
+    mark.visible = false;
+    lab.visible = false;
+    moonMesh.add(mark, lab);
+    landingMarks.set(l.id, { mark, label: lab, local });
+  }
+
   // Moons of the other planets
   const satOrbits: { group: THREE.Group; parent: string }[] = [];
   for (const m of data.moons) {
@@ -356,7 +374,12 @@ async function main(): Promise<void> {
   }
 
   // Asteroids
-  const cloud = new AsteroidCloud(data.elems, data.meta.stride, data.meta.refJd);
+  const compArr = new Float32Array(Math.floor(data.elems.length / data.meta.stride));
+  (data.info.spec ?? []).forEach((sp, k) => {
+    const g = compGroup(sp);
+    compArr[k] = g === "C" ? 1 : g === "S" ? 2 : g === "X" ? 3 : g === "V" ? 4 : 0;
+  });
+  const cloud = new AsteroidCloud(data.elems, data.meta.stride, data.meta.refJd, compArr);
   scene.add(cloud.points);
 
   // Selection visuals
@@ -445,13 +468,13 @@ async function main(): Promise<void> {
     flyTo(sel, Math.max(dist, viewDistance(sel)));
   }
 
-  function flyTo(sel: Selection, dist = viewDistance(sel)): void {
+  function flyTo(sel: Selection, dist = viewDistance(sel), dirOverride?: THREE.Vector3): void {
     state.follow = sel.kind === "approach" ? { kind: "planet", id: "earth" } : sel;
     const offset = camera.position.clone().sub(controls.target);
     state.flight = {
       t0: performance.now(), dur: 1800,
       fromTarget: controls.target.clone(),
-      dir: offset.clone().normalize(),
+      dir: dirOverride ? dirOverride.clone().normalize() : offset.clone().normalize(),
       fromLen: offset.length(),
       toLen: dist,
     };
@@ -583,6 +606,14 @@ async function main(): Promise<void> {
       html += row("Эксцентриситет", nf(4).format(el.e));
       html += row("Наклон орбиты", `${nf(2).format((el.i * 180) / Math.PI)}°`);
       html += row("Абсолютная величина H", nf(2).format(cloud.h(k)));
+      const spec = data.info.spec?.[k];
+      const grp = compGroup(spec);
+      if (grp) {
+        const dM = data.info.diameter[k] ? data.info.diameter[k]! * 1000 : (() => { const [lo, hi] = diameterFromH(cloud.h(k)); return Math.sqrt(lo * hi) * 1000; })();
+        const massT = asteroidMassKg(dM, COMPOSITION[grp].density) / 1000;
+        html += row("Состав (спектр. класс " + escapeHtml(spec!) + ")", COMPOSITION[grp].name);
+        html += row("Масса (оценка)", massT > 1e9 ? `${nf(1).format(massT / 1e9)} млрд т` : `${nf(1).format(massT / 1e6)} млн т`);
+      }
       if (moid != null) html += row("Мин. расстояние орбит (MOID)", fmtDistance(moid));
       if (sentry) {
         html += row("Шкала Турина", `${sentry.ts} из 10`);
@@ -1123,7 +1154,10 @@ async function main(): Promise<void> {
 
   // a real event: a Horizons track (des) or Chelyabinsk, rebuilt from its published orbit
   interface RealParams { key: string; name: string; track?: number[][]; fireball: Fireball | null; h: number | null }
-  interface ScenarioParams { k: number; target: TargetId; vi?: VirtualImpactor; imp?: ImpactObject; jdAim?: number; real?: RealParams }
+  interface ScenarioParams {
+    k: number; target: TargetId; vi?: VirtualImpactor; imp?: ImpactObject; jdAim?: number; real?: RealParams;
+    deflect?: Deflection & { probes: number; years: number };
+  }
   interface Playback {
     params: ScenarioParams;
     tr: Trajectory;
@@ -1183,7 +1217,9 @@ async function main(): Promise<void> {
       const site = latLonToEcliptic(r.fireball.lat, r.fireball.lon, jd).map((x) => (x * contactKm) / AU_KM) as Vec3;
       return scenarioTrajectory(buildImpact(el, t.pos, jd, contactKm / AU_KM, 0, site), 20);
     }
-    const sc = buildImpact(cloud.elements(params.k), t.pos, params.vi?.jd ?? params.jdAim!, contactKm / AU_KM);
+    // a deflected asteroid passes the target at the computed miss distance instead of hitting it
+    const ip = params.deflect?.saved ? (params.deflect.missKm + t.radiusKm) / contactKm : 0.7;
+    const sc = buildImpact(cloud.elements(params.k), t.pos, params.vi?.jd ?? params.jdAim!, contactKm / AU_KM, ip);
     return scenarioTrajectory(sc, Math.max(30, Math.min(90, sc.blendDays)));
   }
 
@@ -1253,6 +1289,24 @@ async function main(): Promise<void> {
     return `${nf(1).format(Math.abs(ll[0]))}° ${ll[0] >= 0 ? "с. ш." : "ю. ш."}, ${nf(1).format(Math.abs(ll[1]))}° ${ll[1] >= 0 ? "в. д." : "з. д."}`;
   }
 
+  function renderDefendResult(): void {
+    const p = playback!;
+    const d = p.params.deflect!;
+    const done = p.phase === "done";
+    let html = `<div class="kind">Миссия · Защити Землю</div><h2>${escapeHtml(p.name)}</h2>`;
+    html += `<p>${d.probes} ${d.probes === 1 ? "зонд" : d.probes < 5 ? "зонда" : "зондов"} врезались в астероид за ${d.years} ${d.years === 1 ? "год" : d.years < 5 ? "года" : "лет"} до удара и замедлили его на ${nf(2).format(d.dvMs * 1000)} мм/с.</p>`;
+    if (!done) {
+      html += `<div class="m-result">Летим к дате удара… <span class="secondary">Сдвиг к этому моменту: ${fmtKm(d.missKm)}</span></div>`;
+    } else if (d.saved) {
+      html += `<div class="m-result ok"><div class="big-num">Земля спасена!</div>Астероид прошёл в ${fmtKm(d.missKm)} от центра Земли — дальше, чем ${fmtKm(d.captureKm)}, на которых её притяжение затянуло бы его.</div>`;
+    } else {
+      html += `<div class="m-result bad"><div class="big-num">Не хватило</div>Сдвиг ${fmtKm(d.missKm)}, а нужно больше ${fmtKm(d.captureKm)}: притяжение Земли всё равно затянуло астероид. Отправь больше зондов или начни раньше.</div>`;
+    }
+    html += `<p class="secondary small">Сдвиг ≈ 3 × толчок × время — правило для толчка вдоль орбиты. Сила одного зонда — как у NASA DART (580 кг, 6,1 км/с), который в 2022 году изменил орбиту астероида Диморф.</p>`;
+    html += `<div class="actions"><button data-mission="defend">Попробовать ещё</button><button data-pb="close" class="ghost">Закрыть</button></div>`;
+    cardBody.innerHTML = html;
+  }
+
   function renderRealCard(): void {
     const p = playback!;
     const r = p.params.real!;
@@ -1288,6 +1342,10 @@ async function main(): Promise<void> {
       renderRealCard();
       return;
     }
+    if (p.params.deflect) {
+      renderDefendResult();
+      return;
+    }
     const t = TARGETS[p.params.target];
     const { vImp, fx } = scenarioEffects(p);
     let html = `<div class="kind">${p.phase === "done" ? "Итог сценария" : "Сценарий удара"}</div>`;
@@ -1321,7 +1379,17 @@ async function main(): Promise<void> {
       const rate = Math.max(rem / 1.8, 20 / 86400); // exponential slow-down: ~20 s from three months out
       state.rate = rate;
       state.jd = Math.min(p.tr.jdContact, state.jd + rate * dt);
-      if (state.jd >= p.tr.jdContact) {
+      if (state.jd >= p.tr.jdContact && p.params.deflect?.saved) {
+        // a miss: the asteroid flies on; time keeps running so it can be seen leaving
+        p.phase = "done";
+        controls.enabled = true;
+        const t = TARGETS[p.params.target];
+        state.follow = t.sel;
+        flyTo(t.sel, (p.params.deflect.missKm * 3) / AU_KM);
+        state.rate = 1 / 24;
+        state.playing = true;
+        renderScenarioCard();
+      } else if (state.jd >= p.tr.jdContact) {
         p.phase = "boom";
         p.boomStart = now;
         p.rock.visible = false;
@@ -1388,6 +1456,13 @@ async function main(): Promise<void> {
       p.rock.rotation.set(0.3, now / 900, 0.15);
       p.rock.visible = true;
       state.exaggerated = p.rock.scale.x > real * 2 ? `астероид увеличен в ${nf(0).format(p.rock.scale.x / real)} раз, иначе его не видно` : "";
+    } else if (p.phase === "done" && p.params.deflect?.saved) {
+      // the rock keeps flying past Earth
+      toV3(p.tr.pos(state.jd), p.rock.position);
+      const d = camera.position.distanceTo(p.rock.position);
+      const real = p.diameterM / 2000 / AU_KM;
+      p.rock.scale.setScalar(Math.max(real, d * 0.03));
+      p.rock.rotation.set(0.3, now / 900, 0.15);
     }
     if (now - pbTextTimer < 150) return;
     pbTextTimer = now;
@@ -1395,7 +1470,9 @@ async function main(): Promise<void> {
     const dKm = Math.max(0, distance(p.tr.pos(state.jd), tp) * AU_KM - t.radiusKm);
     $("#sb-title").innerHTML = p.phase === "fly"
       ? `${escapeHtml(p.name)} → ${t.name} · <span class="count">${fmtCountdown(rem)}</span>`
-      : `${escapeHtml(p.name)}: удар ${t.into.replace("в ", "по ")}`;
+      : p.params.deflect?.saved
+        ? `${escapeHtml(p.name)} пролетел мимо: ${t.name} спасена`
+        : `${escapeHtml(p.name)}: удар ${t.into.replace("в ", "по ")}`;
     $("#sb-sub").textContent = p.phase === "fly"
       ? `${dKm < 1e6 ? `${nf(0).format(dKm)} км` : `${nf(1).format(dKm / 1e6)} млн км`} до цели · время ускорено, у цели замедляется`
       : fmtUtc(p.tr.jdContact, false) + " UTC";
@@ -1497,6 +1574,8 @@ async function main(): Promise<void> {
         const k = data.info.pdes.indexOf("101955");
         const imp = impactByDes.get("101955");
         if (k >= 0 && imp?.vis.length) startScenario({ k, target: "earth", vi: imp.vis[0], imp });
+      } else if (what === "defend") {
+        openMission("defend");
       } else if (what === "hubble") {
         const sel: Selection = { kind: "craft", id: "hubble" };
         select(sel);
@@ -1514,6 +1593,188 @@ async function main(): Promise<void> {
   }
   if (!localStorage.getItem("helpSeen")) openHelp();
 
+  // ---------- missions ----------
+
+  type MissionKind = "defend" | "hubble" | "moon" | "mining";
+  const missionState = { hubble: "sm1", hubbleDone: new Set<string>(), landing: "" as string, defendTarget: 0, probes: 5, years: 10, comp: false };
+  const defendTargets = data.impacts.filter((o) => data.info.pdes.includes(o.des) && o.vis.length && (o.mass || o.diameter)).slice(0, 10);
+  // start with a mid-size threat (100-400 m): big ones need too many probes for a first try
+  missionState.defendTarget = Math.max(0, defendTargets.findIndex((o) => (o.diameter ?? 0) >= 0.1 && (o.diameter ?? 0) <= 0.4));
+
+  function openMission(kind: MissionKind): void {
+    stopPlayback();
+    select(null);
+    card.hidden = false;
+    closeMobilePanel();
+    if (kind === "defend") renderDefend();
+    if (kind === "hubble") renderHubble();
+    if (kind === "moon") renderMoon();
+    if (kind === "mining") renderMining();
+  }
+
+  function defendPrediction(): Deflection & { o: ImpactObject } {
+    const o = defendTargets[missionState.defendTarget];
+    const mass = o.mass ?? asteroidMassKg((o.diameter ?? 0.1) * 1000);
+    return { o, ...deflect(mass, missionState.probes, missionState.years, o.vInf ?? 10) };
+  }
+
+  function renderDefend(): void {
+    if (!defendTargets.length) {
+      cardBody.innerHTML = `<div class="kind">Миссия · Защити Землю</div><p>Нет данных о целях: запусти npm run data.</p>`;
+      return;
+    }
+    let html = `<div class="kind">Миссия · Защити Землю</div><h2>Отведи астероид от Земли</h2>`;
+    html += `<p>В 2022 году зонд NASA DART врезался в астероид Диморф и изменил его орбиту — первая проверка защиты Земли. Теперь твоя очередь: выбери угрозу, сколько таких зондов отправить и за сколько лет до удара.</p>`;
+    html += `<div class="m-field"><label>Астероид</label><select id="def-target">${defendTargets.map((o, i) =>
+      `<option value="${i}" ${i === missionState.defendTarget ? "selected" : ""}>${escapeHtml(o.name)} · ${o.diameter ? fmtSize(o.diameter) : "?"} · ${dateFromJd(o.vis[0].jd).getUTCFullYear()}</option>`).join("")}</select></div>`;
+    html += `<div class="m-field"><label>Зондов <b id="def-probes-v">${missionState.probes}</b></label><input id="def-probes" type="range" min="1" max="100" step="1" value="${missionState.probes}" /></div>`;
+    html += `<div class="m-field"><label>За сколько лет до удара <b id="def-years-v">${missionState.years}</b></label><input id="def-years" type="range" min="1" max="50" step="1" value="${missionState.years}" /></div>`;
+    html += `<div id="def-result" class="m-result"></div>`;
+    html += `<div class="actions"><button data-def="go">Запустить миссию</button></div>`;
+    cardBody.innerHTML = html;
+    updateDefend();
+  }
+
+  function updateDefend(): void {
+    const r = defendPrediction();
+    const el = document.getElementById("def-result");
+    if (!el) return;
+    el.className = `m-result ${r.saved ? "ok" : "bad"}`;
+    el.innerHTML = `Толчок: <b>${nf(r.dvMs * 1000 < 1 ? 3 : 2).format(r.dvMs * 1000)} мм/с</b> · сдвиг к дате удара: <b>${fmtKm(r.missKm)}</b><br>`
+      + `Нужно больше ${fmtKm(r.captureKm)} (радиус Земли с учётом её притяжения).<br>`
+      + (r.saved ? "Прогноз: промахнётся." : "Прогноз: всё равно попадёт.");
+  }
+
+  function launchDefend(): void {
+    const r = defendPrediction();
+    const k = data.info.pdes.indexOf(r.o.des);
+    startScenario({ k, target: "earth", vi: r.o.vis[0], imp: r.o, deflect: { ...r, probes: missionState.probes, years: missionState.years } });
+  }
+
+  function renderHubble(): void {
+    const m = HUBBLE_MISSIONS.find((x) => x.id === missionState.hubble)!;
+    let html = `<div class="kind">Миссия · Ремонт Хаббла</div><h2>${escapeHtml(m.name)}</h2>`;
+    html += `<div class="chip-row">${HUBBLE_MISSIONS.map((x, i) => `<button data-hm="${x.id}" class="${x.id === m.id ? "on" : ""}">${i === 2 ? "3A" : i === 3 ? "3B" : i < 2 ? i + 1 : 4}</button>`).join("")}</div>`;
+    html += `<div class="secondary small">${escapeHtml(m.flight)} · ${escapeHtml(m.dates)}</div><p>${escapeHtml(m.story)}</p>`;
+    html += `<div class="secondary small" style="margin-bottom:6px">Выполни задачи выхода в открытый космос — нажимай по очереди:</div>`;
+    const doneCount = m.tasks.filter((_, i) => missionState.hubbleDone.has(`${m.id}:${i}`)).length;
+    html += m.tasks.map((t, i) => {
+      const done = missionState.hubbleDone.has(`${m.id}:${i}`);
+      return `<div class="task ${done ? "done" : ""}" data-task="${i}"><span class="box">${done ? "✓" : ""}</span><span>${escapeHtml(t)}</span></div>`;
+    }).join("");
+    html += doneCount === m.tasks.length
+      ? `<div class="m-result ok"><div class="big-num">Миссия выполнена!</div>Хаббл снова в строю. Всего у него было пять таких ремонтов — больше ни один телескоп не чинили в космосе.</div>`
+      : `<div class="secondary small">Выполнено ${doneCount} из ${m.tasks.length}</div>`;
+    html += `<div class="actions"><button data-hubble="model">Рассмотреть Хаббл в 3D</button><button data-hubble="fly" class="ghost">Где он сейчас</button></div>`;
+    cardBody.innerHTML = html;
+  }
+
+  function renderMoon(): void {
+    const sel = MOON_LANDINGS.find((l) => l.id === missionState.landing);
+    let html = `<div class="kind">Миссия · Высадки на Луну</div><h2>${sel ? escapeHtml(sel.name) : "Где садились на Луну"}</h2>`;
+    if (sel) {
+      html += `<div class="secondary small">${escapeHtml(sel.who)} · ${escapeHtml(sel.date)}${sel.crew ? ` · ${escapeHtml(sel.crew)}` : ""}</div><p>${escapeHtml(sel.text)}</p>`;
+      if (sel.farSide) html += `<div class="note">Это обратная сторона Луны — с Земли её никогда не видно, связь шла через спутник-ретранслятор.</div>`;
+    } else {
+      html += `<p>Жёлтые точки на Луне — места посадок. Выбери миссию, и камера покажет это место.</p>`;
+    }
+    html += MOON_LANDINGS.map((l) => `<div class="land-row ${l.id === missionState.landing ? "on" : ""}" data-landing="${l.id}"><div class="lr-main">${escapeHtml(l.name)}<div class="lr-sub">${escapeHtml(l.who)} · ${escapeHtml(l.date)}</div></div></div>`).join("");
+    html += `<p class="secondary small">Люди ходили по Луне только в 1969–1972 годах — 12 человек на «Аполлонах». Программа NASA Artemis готовит возвращение людей к южному полюсу Луны.</p>`;
+    cardBody.innerHTML = html;
+  }
+
+  function flyToLanding(l: Landing): void {
+    missionState.landing = l.id;
+    renderMoon();
+    const m = landingMarks.get(l.id)!;
+    const dir = m.local.clone().applyQuaternion(moonMesh.quaternion);
+    state.follow = { kind: "moon" };
+    flyTo({ kind: "moon" }, MOON_RADIUS * 3.2, dir);
+  }
+
+  function renderMining(): void {
+    const counts: Record<string, number> = { C: 0, S: 0, X: 0, V: 0 };
+    (data.info.spec ?? []).forEach((sp) => { const g = compGroup(sp); if (g) counts[g]++; });
+    let html = `<div class="kind">Миссия · Полезные ископаемые</div><h2>Из чего сделаны астероиды</h2>`;
+    html += `<p>Состав узнают по цвету отражённого света — спектру. У ${nf(0).format(Object.values(counts).reduce((a, b) => a + b, 0))} околоземных астероидов он измерен:</p>`;
+    html += (Object.keys(COMPOSITION) as (keyof typeof COMPOSITION)[]).map((g) => {
+      const c = COMPOSITION[g];
+      const col = `rgb(${c.color.map((x) => Math.round(x * 255)).join(",")})`;
+      return `<div class="comp-row"><span class="dot" style="--c:${col}"></span><div><b>${c.name}</b> · ${counts[g]} шт.<div class="secondary small">${c.text}</div></div></div>`;
+    }).join("");
+    html += `<div class="actions"><button data-mining="toggle">${missionState.comp ? "Вернуть обычные цвета" : "Раскрасить астероиды по составу"}</button></div>`;
+    html += `<h3 class="sec" style="margin-top:14px">Миссии за грунтом</h3>`;
+    html += SAMPLE_MISSIONS.map((m) => `<div class="land-row" ${m.pdes ? `data-sample="${m.pdes}"` : ""}><div class="lr-main">${escapeHtml(m.name)} → ${escapeHtml(m.target)}<div class="lr-sub">${escapeHtml(m.text)}</div></div></div>`).join("");
+    html += `<p class="secondary small">Добывать что-то на астероидах пока никто не умеет: это задача будущего. Самое ценное рядом с Землёй — вода для топлива и металлы.</p>`;
+    cardBody.innerHTML = html;
+  }
+
+  // the on-screen legend follows the colour mode
+  const legendBody = $("#legend-body");
+  const orbitLegend = legendBody.innerHTML;
+  const compLegend = `<div class="lg-title">Цвет точки — состав астероида</div>${(Object.keys(COMPOSITION) as (keyof typeof COMPOSITION)[]).map((g) =>
+    `<div class="lg-row"><span class="dot" style="--c:rgb(${COMPOSITION[g].color.map((x) => Math.round(x * 255)).join(",")})"></span>${COMPOSITION[g].name}</div>`).join("")}
+    <div class="lg-row"><span class="dot" style="--c:#383838"></span>Состав не измерен</div>
+    <div class="lg-row"><span class="dot star"></span>Звёзды · мелкие белые, не двигаются</div>`;
+  function syncLegendMode(): void {
+    legendBody.innerHTML = missionState.comp ? compLegend : orbitLegend;
+  }
+
+  document.querySelectorAll<HTMLButtonElement>("#panel [data-mission]").forEach((b) => b.addEventListener("click", () => openMission(b.dataset.mission as MissionKind)));
+
+  cardBody.addEventListener("input", (ev) => {
+    const el = ev.target as HTMLInputElement;
+    if (el.id === "def-probes") { missionState.probes = Number(el.value); $("#def-probes-v").textContent = el.value; updateDefend(); }
+    if (el.id === "def-years") { missionState.years = Number(el.value); $("#def-years-v").textContent = el.value; updateDefend(); }
+  });
+  cardBody.addEventListener("change", (ev) => {
+    const el = ev.target as HTMLSelectElement;
+    if (el.id === "def-target") { missionState.defendTarget = Number(el.value); updateDefend(); }
+  });
+  cardBody.addEventListener("click", (ev) => {
+    const tgt = ev.target as HTMLElement;
+    const pick = (sel: string) => tgt.closest(sel) as HTMLElement | null;
+    if (pick("[data-def]")) launchDefend();
+    const mission = pick("[data-mission]");
+    if (mission) openMission(mission.dataset.mission as MissionKind);
+    const hm = pick("[data-hm]");
+    if (hm) { missionState.hubble = hm.dataset.hm!; renderHubble(); }
+    const task = pick("[data-task]");
+    if (task) {
+      const key = `${missionState.hubble}:${task.dataset.task}`;
+      if (missionState.hubbleDone.has(key)) missionState.hubbleDone.delete(key); else missionState.hubbleDone.add(key);
+      renderHubble();
+    }
+    const hb = pick("[data-hubble]");
+    if (hb?.dataset.hubble === "model") {
+      $("#mo-title").textContent = "Хаббл (Hubble)";
+      $("#model-overlay").hidden = false;
+      void overlayViewer.show($("#mo-stage"), "hubble", true);
+    }
+    if (hb?.dataset.hubble === "fly") {
+      const sel: Selection = { kind: "craft", id: "hubble" };
+      select(sel);
+      flyTo(sel);
+    }
+    const land = pick("[data-landing]");
+    if (land) flyToLanding(MOON_LANDINGS.find((l) => l.id === land.dataset.landing)!);
+    const mining = pick("[data-mining]");
+    if (mining) {
+      missionState.comp = !missionState.comp;
+      cloud.material.uniforms.uCompMode.value = missionState.comp ? 1 : 0;
+      syncLegendMode();
+      renderMining();
+    }
+    const sample = pick("[data-sample]");
+    if (sample) {
+      const k = data.info.pdes.indexOf(sample.dataset.sample!);
+      if (k >= 0) {
+        select({ kind: "asteroid", k });
+        flyTo({ kind: "asteroid", k });
+      }
+    }
+  });
+
   // ---------- frame loop ----------
 
   const tmpV = new THREE.Vector3();
@@ -1526,7 +1787,7 @@ async function main(): Promise<void> {
     const dt = Math.min(0.25, (now - last) / 1000);
     last = now;
     if (playback) stepPlayback(dt, now);
-    if (state.playing && !playback) {
+    if (state.playing && (!playback || playback.phase === "done")) {
       state.jd += state.rate * dt * (state.reverse ? -1 : 1);
       if (state.jd < JD_MIN || state.jd > JD_MAX) {
         state.jd = Math.min(JD_MAX, Math.max(JD_MIN, state.jd));
@@ -1668,6 +1929,14 @@ async function main(): Promise<void> {
     }
 
     if (playback) placePlayback(now);
+    {
+      const nearMoon = camera.position.distanceTo(moonGroup.position) < MOON_RADIUS * 25;
+      for (const [id, m] of landingMarks) {
+        m.mark.visible = nearMoon;
+        m.label.visible = nearMoon;
+        (m.mark.material as THREE.SpriteMaterial).color.set(id === missionState.landing ? 0xffffff : 0xf5a524);
+      }
+    }
 
     // selection bracket
     const sp = sel ? positionOf(sel, jd) : null;

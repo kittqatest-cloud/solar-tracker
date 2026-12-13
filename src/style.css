@@ -173,6 +173,34 @@ details label.range input { flex: 1; }
 .help-card .actions { display: flex; justify-content: flex-end; }
 .help-card .actions button { background: #f2f3f5; color: #111; font-weight: 500; }
 
+/* ---------- missions ---------- */
+.mission-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.mission-grid button { text-align: left; padding: 9px 10px; border-radius: 10px; }
+.mission-grid b { display: block; font-weight: 600; }
+.mission-grid span { display: block; font-size: 12px; color: var(--secondary); margin-top: 2px; }
+.m-field { display: grid; gap: 4px; margin: 10px 0; }
+.m-field label { display: flex; justify-content: space-between; font-size: 13px; }
+.m-field label b { font-variant-numeric: tabular-nums; }
+.m-field select, .m-field input[type=range] { width: 100%; }
+.m-result { border-radius: 10px; padding: 10px 12px; margin: 8px 0; background: var(--row); }
+.m-result.ok { background: rgba(76, 175, 110, 0.15); color: #9be3b1; }
+.m-result.bad { background: rgba(239, 91, 91, 0.12); color: #f28b8b; }
+.m-result .big-num { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.task { display: flex; gap: 10px; align-items: flex-start; padding: 7px 10px; background: var(--row); border-radius: 10px; margin-bottom: 4px; cursor: pointer; }
+.task.done { opacity: 0.6; text-decoration: line-through; }
+.task .box { width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid #8b9096; flex: none; display: grid; place-items: center; font-size: 12px; }
+.task.done .box { background: #4caf6e; border-color: #4caf6e; color: #fff; }
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.chip-row button.on { background: #f2f3f5; color: #111; }
+.land-row { display: flex; gap: 10px; align-items: center; padding: 7px 10px; background: var(--row); border-radius: 10px; margin-bottom: 4px; cursor: pointer; font-size: 13px; }
+.land-row:hover { background: var(--row-hover); }
+.land-row.on { outline: 1.5px solid #f2f3f5; }
+.land-row .lr-main { flex: 1; }
+.land-row .lr-sub { font-size: 12px; color: var(--secondary); }
+.comp-row { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; font-size: 13px; }
+.comp-row .dot { margin-top: 4px; }
+.label.landing { color: #f7c15e; font-size: 11px; }
+
 /* ---------- impact scenarios ---------- */
 #real-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4px; }
 #real-list li { background: var(--row); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
