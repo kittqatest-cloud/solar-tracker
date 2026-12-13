@@ -471,6 +471,7 @@ async function main(): Promise<void> {
   function modelIdOf(sel: Selection | null): string | null {
     if (!sel) return null;
     if (sel.kind === "craft" || sel.kind === "mcraft") return MODEL_FILES[sel.id] ? sel.id : null;
+    if (sel.kind === "probe") return sel.id === "newhorizons" ? "newhorizons" : sel.id.startsWith("voyager") ? "voyager" : null;
     if (sel.kind === "orb" && sats) {
       const name = sats.cloud.sources[sel.k].omm.OBJECT_NAME;
       if (name.startsWith("ISS")) return "iss";
@@ -478,7 +479,7 @@ async function main(): Promise<void> {
     }
     return null;
   }
-  const REAL_SIZE_M: Record<string, number> = { iss: 109, tiangong: 55, jwst: 21, clipper: 30, juice: 27, juno: 20, lucy: 15 };
+  const REAL_SIZE_M: Record<string, number> = { newhorizons: 2.7, voyager: 13, iss: 109, tiangong: 55, jwst: 21, clipper: 30, juice: 27, juno: 20, lucy: 15 };
 
   // satellites and debris around Earth (loaded after the start)
   let sats: { cloud: SatelliteCloud; origins: string[] } | null = null;
@@ -533,6 +534,19 @@ async function main(): Promise<void> {
     craftModels.set(id, "loading");
     loadModel(modelId).then((scn) => {
       const model = scn.clone();
+      // a faint fill light of its own: the side turned away from the Sun is otherwise pure black and
+      // the craft vanishes against black space (always so for the Voyagers, far from everything)
+      model.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        const mats = (Array.isArray(o.material) ? o.material : [o.material]).map((mt) => {
+          if (!(mt instanceof THREE.MeshStandardMaterial)) return mt;
+          const c = mt.clone();
+          c.emissive = c.color.clone().multiplyScalar(0.22).add(c.emissive);
+          if (c.map) c.emissiveMap = c.map;
+          return c;
+        });
+        o.material = Array.isArray(o.material) ? mats : mats[0];
+      });
       const box = new THREE.Box3().setFromObject(model);
       model.position.sub(box.getCenter(new THREE.Vector3()));
       const holder = new THREE.Group();
@@ -565,7 +579,9 @@ async function main(): Promise<void> {
   let selOrbitAnchor: ((jd: number) => Vec3) | null = null;
   const rockMat = new THREE.MeshStandardMaterial({
     color: 0x9a8f84, roughness: 0.95, metalness: 0.02, vertexColors: true,
-    emissive: 0x2a2622, // faint fill so the night side is not pure black
+    // fill light for the night side: without it the shaded half is pure black and the rock looks
+    // cut in half against black space
+    emissive: 0x4d463e,
   });
   let rock: THREE.Mesh | null = null;
 
@@ -918,7 +934,7 @@ async function main(): Promise<void> {
       const orbit = periodD < 1 ? `${nf(1).format(periodD * 24)} ч` : `${nf(1).format(periodD)} сут`;
       html += `<div class="tiles">${tile("От Земли", shortDistance(sel), "tile-earth")}${tile("Диаметр", fmtKm(m.radiusKm * 2))}${tile("Оборот", orbit)}</div>`;
       if (info) html += `<p>${escapeHtml(info.fact)}</p>`;
-      if (info?.partial) html += `<div class="note">Серые области никто никогда не видел: «Вояджер-2» пролетел мимо один раз и снял только освещённую половину.</div>`;
+      if (info?.partial) html += `<div class="note">Больше половины этого спутника никто никогда не видел: «Вояджер-2» пролетел мимо один раз и снял только освещённую южную часть. Остальное дорисовано рельефом снятой части, чтобы шар не выглядел обрезанным, — это реконструкция, а не карта.</div>`;
       html += `<table><tbody id="live">${liveRows(sel, false)}</tbody>`;
       html += row(`Расстояние до ${PLANET_GENITIVE[m.parent] ?? "планеты"}`, fmtKm(m.a * AU_KM));
       if (m.i > Math.PI / 2) html += row("Направление", "обратное (ретроградное)");
@@ -1031,6 +1047,9 @@ async function main(): Promise<void> {
     }
   });
   $("#card-close").addEventListener("click", () => (playback ? stopPlayback() : select(null)));
+  $("#card-min").addEventListener("click", () => card.classList.toggle("min"));
+  // a card that opens again opens unfolded
+  new MutationObserver(() => { if (!card.hidden) card.classList.remove("min"); }).observe(card, { attributes: true, attributeFilter: ["hidden"] });
 
   // ---------- picking ----------
 
@@ -1113,6 +1132,17 @@ async function main(): Promise<void> {
     });
   });
   phaBox.addEventListener("change", updateFilter);
+  // legend checkboxes mirror the layer switches in "Что показывать", both ways
+  document.querySelectorAll<HTMLInputElement>("#legend input[data-mirror]").forEach((box) => {
+    const target = document.querySelector<HTMLInputElement>(`#panel ${box.dataset.mirror}`);
+    if (!target) { box.disabled = true; return; }
+    box.checked = target.checked;
+    box.addEventListener("change", () => {
+      target.checked = box.checked;
+      target.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    target.addEventListener("change", () => { box.checked = target.checked; });
+  });
   document.querySelectorAll<HTMLInputElement>("input[data-far]").forEach((box) => box.addEventListener("change", () => {
     farOn[box.dataset.far!] = box.checked;
     applyFarFilter();
@@ -1636,7 +1666,9 @@ async function main(): Promise<void> {
     state.playing = false;
     state.reverse = false;
     state.jd = tr.jdStart;
-    controls.enabled = false;
+    controls.enabled = true; // the camera rides along, and the user may turn it and zoom
+    pbUser = new THREE.Quaternion();
+    pbZoom = 1;
 
     const seed = params.k >= 0 ? params.k : [...(params.real?.key ?? "x")].reduce((a, ch) => a * 31 + ch.charCodeAt(0), 7) % 100000;
     const rock = new THREE.Mesh(rockGeometry(seed), rockMat);
@@ -1834,6 +1866,17 @@ async function main(): Promise<void> {
     card.hidden = false;
   }
 
+  // the user's turn and zoom on top of the playback camera
+  let pbUser = new THREE.Quaternion();
+  let pbZoom = 1;
+  const pbDef = new THREE.Vector3();
+  function rememberPlaybackView(): void {
+    if (!playback || playback.phase !== "fly" || pbDef.lengthSq() === 0) return;
+    const now = camera.position.clone().sub(controls.target);
+    pbUser = new THREE.Quaternion().setFromUnitVectors(pbDef.clone().normalize(), now.clone().normalize());
+    pbZoom = Math.min(20, Math.max(0.05, now.length() / pbDef.length()));
+  }
+
   function placePlayback(now: number): void {
     const p = playback!;
     const t = TARGETS[p.params.target];
@@ -1852,9 +1895,11 @@ async function main(): Promise<void> {
       let side = toSun.clone().addScaledVector(u, -toSun.dot(u));
       if (side.lengthSq() < 1e-6) side = new THREE.Vector3(0, 1, 0).addScaledVector(u, -u.y);
       side.normalize();
-      camera.position.copy(a3).addScaledVector(u, -c).addScaledVector(side, c * 0.25);
       // aim a little ahead of the rock: the rock sits just off centre, the target beyond it
       controls.target.copy(a3).addScaledVector(u, Math.min(c, d * 0.5));
+      // the default view, turned and zoomed the way the user dragged it
+      pbDef.copy(a3).addScaledVector(u, -c).addScaledVector(side, c * 0.25).sub(controls.target);
+      camera.position.copy(controls.target).add(pbDef.clone().applyQuaternion(pbUser).multiplyScalar(pbZoom));
       camera.lookAt(controls.target);
       const real = p.diameterM / 2000 / AU_KM;
       p.rock.scale.setScalar(Math.max(real, c * 0.06));
@@ -2527,6 +2572,7 @@ async function main(): Promise<void> {
     $("#accuracy-note").hidden = jd > JD_GOOD_FROM && jd < JD_GOOD_TO;
     showTimeOffset(jd);
     controls.update();
+    rememberPlaybackView();
     updateViewShift();
     sky.position.copy(camera.position);
 
@@ -2570,13 +2616,13 @@ async function main(): Promise<void> {
       if (mdl && mdl !== "loading") {
         mdl.holder.visible = near || station;
         if (station) {
-          const realSize = (REAL_SIZE_M[mid] ?? 20) / AU_KM;
+          const realSize = (REAL_SIZE_M[mid] ?? 20) / (AU_KM * 1000);
           const shown = Math.min(Math.max(realSize, d * 0.03), 400 / AU_KM);
           mdl.holder.scale.setScalar(shown / mdl.size);
           b.marker.visible = false;
         }
         if (near) {
-          const realSize = (REAL_SIZE_M[mid] ?? 20) / AU_KM;
+          const realSize = (REAL_SIZE_M[mid] ?? 20) / (AU_KM * 1000);
           // never bigger than 8% of the distance to the nearest planet or the Moon:
           // an enlarged Hubble must not dwarf the Earth it circles
           const cap = 0.08 * nearestWorldDist(b.group.position);
@@ -2668,6 +2714,35 @@ async function main(): Promise<void> {
   requestAnimationFrame(frame);
 }
 
+// "make it an app": on a phone or tablet in a browser tab, once, say how to put it on the home
+// screen, where it opens full screen and does not get lost among the tabs
+let installPrompt: (Event & { prompt: () => Promise<void> }) | null = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installPrompt = e as Event & { prompt: () => Promise<void> };
+});
+function offerInstall(): void {
+  const standalone = window.matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches
+    || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  const touch = window.matchMedia("(pointer: coarse)").matches;
+  if (standalone || !touch || localStorage.getItem("installTipClosed")) return;
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  $("#install-how").textContent = ios
+    ? "В Safari нажми «Поделиться» (квадрат со стрелкой) → «На экран „Домой“». Откроется на весь экран, как приложение."
+    : installPrompt ? "Откроется на весь экран и будет на главном экране, как приложение."
+    : "В меню браузера (⋮) выбери «Добавить на главный экран» или «Установить приложение».";
+  $("#install-go").hidden = !installPrompt || ios;
+  $("#install-tip").hidden = false;
+}
+$("#install-go").addEventListener("click", () => {
+  void installPrompt?.prompt();
+  $("#install-tip").hidden = true;
+});
+$("#install-close").addEventListener("click", () => {
+  localStorage.setItem("installTipClosed", "1");
+  $("#install-tip").hidden = true;
+});
+
 // installable app with offline textures and models (production builds only)
 if ("serviceWorker" in navigator && import.meta.env.PROD) {
   void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);
@@ -2680,7 +2755,9 @@ const introDone: Promise<IntroChoice> = showIntro(document.body, {
   onGesture: () => audio.start(),
   narrate: (url) => audio.narrate(url),
   preload: (url) => audio.preload(url),
+  bang: () => audio.bang(),
 });
+void introDone.then(() => window.setTimeout(offerInstall, 4000));
 // and if the intro was left some other way, the first tap anywhere starts it
 document.addEventListener("pointerdown", () => audio.start(), { once: true, capture: true });
 

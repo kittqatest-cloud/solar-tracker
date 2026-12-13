@@ -113,6 +113,66 @@ const mirrorX = (o: THREE.Object3D) => {
 type Builder = () => THREE.Group;
 
 const BUILDERS: Record<string, Builder> = {
+  // NASA New Horizons: a flat triangular gold body (~2.1 m), the 2.1 m dish on top, the RTG power
+  // source on a short strut at one corner, LORRI's tube and the small instrument boxes
+  newhorizons: () => {
+    const g = new THREE.Group();
+    const tri = new THREE.Shape();
+    tri.moveTo(-1.05, -0.75); tri.lineTo(1.05, -0.75); tri.lineTo(0, 1.05); tri.closePath();
+    const body = new THREE.Mesh(new THREE.ExtrudeGeometry(tri, { depth: 0.7, bevelEnabled: false }), M("gold"));
+    body.rotation.x = -Math.PI / 2;
+    body.position.y = -0.35;
+    g.add(body);
+    g.add(dish(2.1).translateY(0.75));
+    // RTG: a finned cylinder on a strut
+    const rtg = new THREE.Group();
+    rtg.add(cyl(0.21, 1.1, M("dark")));
+    for (let k = 0; k < 8; k++) {
+      const fin = box(0.02, 1.05, 0.22, M("dark"));
+      fin.rotation.y = (k * Math.PI) / 4;
+      fin.translateZ(0.24);
+      rtg.add(fin);
+    }
+    rtg.rotation.z = Math.PI / 2;
+    rtg.position.set(1.65, 0, -0.65);
+    g.add(rtg);
+    const strut = rod(0.7, 0.03, M("grey"));
+    strut.rotation.z = Math.PI / 2;
+    strut.position.set(1.0, 0, -0.65);
+    g.add(strut);
+    g.add(cyl(0.11, 0.6, M("black"), -0.4, 0.1, 0.55)); // LORRI telescope
+    g.add(box(0.35, 0.3, 0.3, M("silver"), 0.35, 0.05, 0.6));
+    g.add(box(0.3, 0.25, 0.25, M("white"), -0.75, 0.05, -0.2));
+    return g;
+  },
+  // NASA Voyager 1 and 2: the 3.7 m dish over a ten-sided bus, the 13 m magnetometer boom, the
+  // science boom with its scan platform, and three RTGs on their own boom
+  voyager: () => {
+    const g = new THREE.Group();
+    g.add(cyl(0.95, 0.47, M("silver"), 0, 0, 0, 10));
+    g.add(dish(3.7).translateY(0.45));
+    const mag = rod(13, 0.02, M("grey"));
+    mag.rotation.z = Math.PI / 2;
+    mag.position.set(-7.4, -0.1, 0.4);
+    g.add(mag);
+    const sci = rod(2.5, 0.05, M("grey"));
+    sci.rotation.z = Math.PI / 2;
+    sci.position.set(-2.1, 0, -0.5);
+    g.add(sci);
+    g.add(box(0.5, 0.45, 0.45, M("white"), -3.3, 0.1, -0.5)); // scan platform: cameras
+    g.add(cyl(0.12, 0.35, M("black"), -3.3, 0.45, -0.5));
+    const rtgBoom = rod(2.3, 0.04, M("grey"));
+    rtgBoom.rotation.z = Math.PI / 2;
+    rtgBoom.position.set(2.1, -0.1, 0.3);
+    g.add(rtgBoom);
+    for (let k = 0; k < 3; k++) {
+      const r = cyl(0.2, 0.55, M("dark"));
+      r.rotation.z = Math.PI / 2;
+      r.position.set(1.6 + k * 0.6, -0.1, 0.3);
+      g.add(r);
+    }
+    return g;
+  },
   // ESA Gaia: 10 m sunshield skirt with solar cells underneath, hexagonal body and payload tent
   gaia: () => {
     const g = new THREE.Group();

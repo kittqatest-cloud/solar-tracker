@@ -184,4 +184,59 @@ export class SpaceAudio {
     o.start(t);
     o.stop(t + dur + 0.1);
   }
+
+  /**
+   * The Big Bang. In a vacuum nothing would be heard, so this is a feeling rather than a sound:
+   * a slow sub-bass swell and a soft muffled roar, with a thin high shimmer rising and fading
+   * above it, like a pressure in the ears.
+   */
+  bang(): void {
+    if (!this.enabled || !this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const dur = 7;
+    // sub-bass: a deep tone that swells in and sinks
+    const o = ctx.createOscillator();
+    o.type = "sine";
+    o.frequency.setValueAtTime(62, t);
+    o.frequency.exponentialRampToValueAtTime(32, t + dur);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.0001, t);
+    og.gain.exponentialRampToValueAtTime(0.7, t + 0.35);
+    og.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(og).connect(this.master);
+    o.start(t);
+    o.stop(t + dur + 0.1);
+    // muffled roar: noise through a closing low-pass, mostly into the reverb
+    const buf = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(900, t);
+    lp.frequency.exponentialRampToValueAtTime(80, t + dur);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.0001, t);
+    ng.gain.exponentialRampToValueAtTime(0.35, t + 0.2);
+    ng.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    noise.connect(lp).connect(ng).connect(this.reverb!);
+    ng.connect(this.master);
+    noise.start(t);
+    // high shimmer: two close, very quiet tones sweeping up and beating against each other
+    for (const [f0, f1] of [[3200, 9000], [3260, 9300]]) {
+      const h = ctx.createOscillator();
+      h.type = "sine";
+      h.frequency.setValueAtTime(f0, t);
+      h.frequency.exponentialRampToValueAtTime(f1, t + 4);
+      const hg = ctx.createGain();
+      hg.gain.setValueAtTime(0.0001, t);
+      hg.gain.exponentialRampToValueAtTime(0.018, t + 0.6);
+      hg.gain.exponentialRampToValueAtTime(0.0001, t + 4.5);
+      h.connect(hg).connect(this.reverb!);
+      h.start(t);
+      h.stop(t + 4.6);
+    }
+  }
 }

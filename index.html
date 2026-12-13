@@ -4,12 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0d0f12" />
-    <title>Астероиды рядом с Землёй</title>
+    <title>Наша Солнечная система</title>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" href="/icons/icon-192.png" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="Астероиды" />
+    <meta name="apple-mobile-web-app-title" content="Солнечная" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -161,6 +163,7 @@
     </aside>
 
     <aside id="card" class="card" hidden>
+      <button id="card-min" class="only-mobile" title="Свернуть" aria-label="Свернуть или развернуть карточку"><span></span></button>
       <button id="card-close" class="icon" title="Закрыть" aria-label="Закрыть">
         <svg viewBox="0 0 16 16" width="14" height="14"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
       </button>
@@ -230,20 +233,30 @@
         <div id="legend" class="card">
           <button id="legend-toggle">Что за точки?</button>
           <div id="legend-body">
-            <div class="lg-title">Цвет точки — тип орбиты астероида</div>
-            <div class="lg-row"><span class="dot" style="--c:#e8c35a"></span>Аполлоны · пересекают орбиту Земли</div>
-            <div class="lg-row"><span class="dot" style="--c:#6fc3e8"></span>Амуры · подходят к ней снаружи</div>
-            <div class="lg-row"><span class="dot" style="--c:#e8935a"></span>Атоны · пересекают, в основном внутри</div>
-            <div class="lg-row"><span class="dot" style="--c:#b58be8"></span>Атиры · целиком внутри орбиты Земли</div>
-            <div class="lg-row"><span class="dot" style="--c:#ef5b5b"></span>Потенциально опасные (крупные и близкие)</div>
-            <div class="lg-row"><span class="dot" style="--c:#9ea0ad"></span>Главный пояс · <span class="dot" style="--c:#73e680"></span>троянцы · <span class="dot" style="--c:#73b3ff"></span>пояс Койпера</div>
-            <div class="lg-row"><span class="dot star"></span>Звёзды · мелкие белые, не двигаются</div>
+            <div class="lg-title">Цвет точки — тип объекта <span class="lg-hint">· галочка прячет и показывает</span></div>
+            <label class="lg-row"><input type="checkbox" data-mirror='[data-cls="APO"]' /><span class="dot" style="--c:#e8c35a"></span>Аполлоны · пересекают орбиту Земли</label>
+            <label class="lg-row"><input type="checkbox" data-mirror='[data-cls="AMO"]' /><span class="dot" style="--c:#6fc3e8"></span>Амуры · подходят к ней снаружи</label>
+            <label class="lg-row"><input type="checkbox" data-mirror='[data-cls="ATE"]' /><span class="dot" style="--c:#e8935a"></span>Атоны · пересекают, в основном внутри</label>
+            <label class="lg-row"><input type="checkbox" data-mirror='[data-cls="IEO"]' /><span class="dot" style="--c:#b58be8"></span>Атиры · целиком внутри орбиты Земли</label>
+            <label class="lg-row"><input type="checkbox" data-mirror='#chk-pha' /><span class="dot" style="--c:#ef5b5b"></span>Только потенциально опасные (крупные и близкие)</label>
+            <label class="lg-row"><input type="checkbox" data-mirror='[data-far="belt"]' /><span class="dot" style="--c:#9ea0ad"></span>Главный пояс · между Марсом и Юпитером</label>
+            <label class="lg-row"><input type="checkbox" data-mirror='[data-far="hilda"]' /><span class="dot" style="--c:#ff9e4d"></span>Хильды · треугольник у края пояса</label>
+            <label class="lg-row"><input type="checkbox" data-mirror='[data-far="trojan"]' /><span class="dot" style="--c:#73e680"></span>Троянцы · на орбите Юпитера, впереди и позади него</label>
+            <label class="lg-row"><input type="checkbox" data-mirror='[data-far="centaur"]' /><span class="dot" style="--c:#cc99ff"></span>Кентавры · между Юпитером и Нептуном</label>
+            <label class="lg-row"><input type="checkbox" data-mirror='[data-far="tno"]' /><span class="dot" style="--c:#73b3ff"></span>Пояс Койпера · за Нептуном</label>
+            <label class="lg-row"><input type="checkbox" data-mirror="#chk-sky" /><span class="dot star"></span>Звёзды · мелкие белые, не двигаются</label>
             <div class="lg-note">Пыль в поясах и облако Оорта нарисованы условно: облако Оорта никто не видел напрямую. Чем крупнее точка, тем ярче (и обычно больше) астероид. Вблизи точки становятся камнями.</div>
           </div>
         </div>
         <div id="readout"></div>
       </div>
       <div id="scalebar"><div id="scalebar-line"></div><div id="scalebar-text">—</div></div>
+    </div>
+
+    <div id="install-tip" hidden>
+      <div><b>Сделай из сайта приложение</b><span id="install-how"></span></div>
+      <button id="install-go" hidden>Установить</button>
+      <button id="install-close" class="icon" aria-label="Закрыть">×</button>
     </div>
 
     <div id="loading">

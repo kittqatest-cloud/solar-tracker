@@ -15,8 +15,9 @@ milkyway.jpg and public/data/sky_stars.json are derived from stars.jpg by data/m
 the stars are detected as brightness peaks and drawn as points, the rest is the background glow.
 
 moons/*.jpg: NASA 3D Resources ("Images and Textures", e.g. "Jupiter - Io (A)"). For Miranda, Ariel,
-Umbriel, Titania, Oberon and Triton the never-imaged (black) parts are filled with a flat mean colour by
-data/fill_moon_maps.py; the untouched maps are in moons/original/.
+Umbriel, Titania, Oberon and Triton the never-imaged (black) parts are filled with terrain taken from the
+imaged part (antipode, equator mirror, shifted copies) by data/fill_moon_maps.py; a reconstruction for the
+look of the globe, not a map. The untouched maps are in moons/original/.
 
 ## Detailed maps (hd/)
 

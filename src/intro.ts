@@ -27,6 +27,46 @@ function glowTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c);
 }
 
+/**
+ * Depth for the flat map: stars sampled from the map's own brightness and colour, lifted off the
+ * plane by a thin disc (~1,000 ly) that swells into the bulge (~6,000 ly) near the centre. Seen at
+ * an angle the galaxy then has thickness, and a bright bar of old stars stands out of the middle.
+ */
+function volumeFromMap(img: CanvasImageSource, rand: () => number): THREE.Points {
+  const N = 512;
+  const c = document.createElement("canvas");
+  c.width = c.height = N;
+  const g = c.getContext("2d", { willReadFrequently: true })!;
+  g.drawImage(img, 0, 0, N, N);
+  const px = g.getImageData(0, 0, N, N).data;
+  const pos: number[] = [], col: number[] = [];
+  const gauss = () => (rand() + rand() + rand() + rand() - 2) * 0.85;
+  let tries = 0;
+  while (pos.length < 60000 * 3 && tries < 2_000_000) {
+    tries++;
+    const ix = Math.floor(rand() * N), iy = Math.floor(rand() * N);
+    const o = (iy * N + ix) * 4;
+    const lum = (px[o] + px[o + 1] + px[o + 2]) / 765;
+    if (rand() > lum * lum * 1.6) continue; // brighter parts of the map get more stars
+    const x = ((ix + rand()) / N - 0.5) * GALAXY_SIZE;
+    const z = ((iy + rand()) / N - 0.5) * GALAXY_SIZE;
+    const r = Math.hypot(x, z);
+    const h = 0.45 + 3.2 * Math.exp(-((r / 5.5) ** 2)); // half-thickness, thousand ly
+    pos.push(x, gauss() * h, z);
+    const k = 1.25;
+    col.push(Math.min(1, (px[o] / 255) * k), Math.min(1, (px[o + 1] / 255) * k), Math.min(1, (px[o + 2] / 255) * k));
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  const mat = new THREE.PointsMaterial({
+    size: 0.32, map: glowTexture(), vertexColors: true, transparent: true, opacity: 0.55,
+    depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+  fading.push({ mat, centre: new THREE.Vector3(), size: 100, base: 0.55 });
+  return new THREE.Points(geo, mat);
+}
+
 /** Width of the map in thousands of light-years, so the Sun lands 26,000 ly from the centre. */
 const GALAXY_SIZE = 137;
 
@@ -35,7 +75,10 @@ function buildGalaxy(onTexture: (t: THREE.Texture) => void): { group: THREE.Grou
   const group = new THREE.Group();
   // ESA's Gaia map of the Milky Way (data/prepare_galaxy.py; ESA/Gaia/DPAC, Stefan Payne-Wardenaar,
   // CC BY-SA 3.0 IGO). Units are 1,000 ly; the Sun sits 0.19 of the width below the centre.
-  const tex = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/galaxy.jpg`, onTexture);
+  const tex = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/galaxy.jpg`, (t) => {
+    group.add(volumeFromMap(t.image as CanvasImageSource, rand));
+    onTexture(t);
+  });
   tex.colorSpace = THREE.SRGBColorSpace;
   const disc = new THREE.Mesh(
     new THREE.PlaneGeometry(GALAXY_SIZE, GALAXY_SIZE),
@@ -183,6 +226,8 @@ export interface IntroHooks {
   narrate?: (url: string) => Promise<void>;
   /** Starts downloading a recording early. */
   preload?: (url: string) => void;
+  /** The sound of the flash. */
+  bang?: () => void;
 }
 
 export function showIntro(root: HTMLElement, hooks: IntroHooks = {}): Promise<IntroChoice> {
@@ -206,6 +251,7 @@ export function showIntro(root: HTMLElement, hooks: IntroHooks = {}): Promise<In
       <div id="intro-flash"></div>
       <div id="intro-era"><b>The Big Bang</b><span>13.8 billion years ago</span></div>
       <div id="intro-skip">Нажмите, чтобы пропустить</div>
+      <div id="intro-gate"><b>Нажмите, чтобы начать</b><span>лучше со звуком</span></div>
       <div id="intro-dist" style="opacity:0"><b id="intro-ly">—</b><span>light-years from the Sun</span></div>
       <div id="intro-labels" style="opacity:0"></div>
       <div id="intro-here" style="opacity:0"><span class="ring"></span><b>Sun</b><span>You are here</span></div>`;
@@ -265,6 +311,7 @@ export function showIntro(root: HTMLElement, hooks: IntroHooks = {}): Promise<In
     // a tap on the picture skips the opening and lands on the resting view
     renderer.domElement.addEventListener("pointerdown", () => {
       hooks.onGesture?.();
+      if (!gateOpen) { openGate(); return; }
       if (leaving) return;
       markBangOver();
       const now = clock;
@@ -278,7 +325,28 @@ export function showIntro(root: HTMLElement, hooks: IntroHooks = {}): Promise<In
     const startPos = camera.position.clone();
     let clock = 0;
     let prev: number | null = null;
+    let gateOpen = false;
+    let bangSounded = false;
+    const gateEl = wrap.querySelector<HTMLElement>("#intro-gate")!;
+    const openGate = () => {
+      if (gateOpen) return;
+      gateOpen = true;
+      skipEl.style.opacity = "1";
+      hooks.onGesture?.();
+      gateEl.classList.add("gone");
+      window.setTimeout(() => gateEl.remove(), 900);
+    };
+    skipEl.style.opacity = "0";
+    gateEl.addEventListener("pointerdown", (e) => { e.stopPropagation(); openGate(); });
     const loop = (realNow: number) => {
+      if (!gateOpen) {
+        // before the first tap: the singularity glimmers in the dark, the clock stands still
+        bang.update(0.2 + 0.15 * Math.sin(realNow / 300));
+        renderer.clear();
+        renderer.render(bang.scene, bang.camera);
+        frame = requestAnimationFrame(loop);
+        return;
+      }
       // the show runs on its own clock: a stalled frame advances it by at most 0.1 s,
       // so on a slow device the explosion plays slower instead of being skipped
       clock += prev === null ? 0 : Math.min(realNow - prev, 100);
@@ -289,6 +357,7 @@ export function showIntro(root: HTMLElement, hooks: IntroHooks = {}): Promise<In
       let bangVis = 0;
       if (bangOn) {
         const flash = bang.update(Math.min(bt, BANG_S));
+        if (!bangSounded && bt >= 1.3) { bangSounded = true; hooks.bang?.(); }
         bangVis = bang.visibility(bt);
         flashEl.style.opacity = String(flash);
         eraEl.style.opacity = String(Math.max(0, Math.min(1, bt / 0.6, (3.8 - bt) / 0.8)));
@@ -326,8 +395,13 @@ export function showIntro(root: HTMLElement, hooks: IntroHooks = {}): Promise<In
         restSince = now;
       } else if (!leaving) {
         markBangOver(); // the camera has arrived: a calm moment for the app to start loading
-        if (camera.position.distanceTo(restPos) > 1e-6) { camera.position.copy(restPos); camera.lookAt(restLook); }
-        group.rotation.y = -(now - restSince) / 60000; // a slow turn
+        const rt = (now - restSince) / 1000;
+        // drift closer over half a minute and rock gently up and down, while the galaxy turns
+        const closer = 1 - 0.3 * (1 - Math.exp(-rt / 18));
+        const tilt = 0.22 * Math.sin(rt / 9);
+        camera.position.copy(restPos).sub(restLook).applyAxisAngle(new THREE.Vector3(1, 0, 0), tilt).multiplyScalar(closer).add(restLook);
+        camera.lookAt(restLook);
+        group.rotation.y = -rt / 45; // a slow turn
       }
       textEl.style.opacity = leaving ? "0" : String(Math.max(0, Math.min(1, (op - 0.75) / 0.2)));
       skipEl.style.opacity = leaving || op > 0.7 ? "0" : "1";

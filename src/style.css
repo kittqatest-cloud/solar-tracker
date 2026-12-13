@@ -341,7 +341,7 @@ details label.range input { flex: 1; }
   #readout { display: none; }
 }
 
-@media (max-width: 800px) {
+@media (max-width: 800px), (pointer: coarse) and (max-width: 1400px) {
   #scenario-bar { top: auto; bottom: 64%; left: 8px; right: 8px; transform: none; min-width: 0; }
   #panel { top: 8px; left: 8px; right: 8px; bottom: 8px; width: auto; }
   #clock { padding: 10px 12px 8px; }
@@ -352,7 +352,12 @@ details label.range input { flex: 1; }
   #panel-body { display: none; flex: 0 1 60vh; }
   #panel.open #panel-body { display: block; }
   #panel.open #panel-toggle { margin-top: 0; }
-  #card { top: auto; bottom: 0; left: 0; right: 0; width: auto; max-height: 62%; border-radius: 16px 16px 0 0; z-index: 11; }
+  #card { top: auto; bottom: 0; left: 0; right: 0; width: auto; max-height: 52%; border-radius: 16px 16px 0 0; z-index: 11; padding-top: 22px; }
+  /* a handle on the sheet: tap to fold it down to its title and free the screen */
+  #card-min { display: block; position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 90px; height: 22px; padding: 0; background: none; border: 0; }
+  #card-min span { display: block; width: 44px; height: 5px; margin: 8px auto 0; border-radius: 3px; background: #5a6068; }
+  #card.min { max-height: 92px; overflow: hidden; }
+  #panel.open #panel-body { max-height: 55vh; overflow-y: auto; }
   #hud-bottom { left: 12px; right: auto; bottom: 64px; }
 }
 
@@ -363,3 +368,28 @@ details label.range input { flex: 1; }
 /* clean-up mission progress */
 .pb-bar { height: 4px; border-radius: 2px; background: #2c3138; margin: 8px 0 10px; overflow: hidden; }
 .pb-bar > div { height: 100%; background: #f7c15e; transition: width 0.25s linear; }
+
+@media (pointer: coarse) and (min-width: 900px) and (max-width: 1400px) {
+  #card { left: auto; right: 0; width: min(440px, 46vw); max-height: 70%; border-radius: 16px 0 0 0; }
+}
+
+/* before the first tap: the show waits, so it can start with sound */
+#intro-gate { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 18vh; gap: 6px; cursor: pointer; z-index: 2; transition: opacity 0.8s; }
+#intro-gate b { font-size: 18px; font-weight: 500; color: #e9edf2; letter-spacing: 0.03em; animation: gate-pulse 2.4s ease-in-out infinite; }
+#intro-gate span { font-size: 12px; color: #7f8590; }
+#intro-gate.gone { opacity: 0; pointer-events: none; }
+@keyframes gate-pulse { 50% { opacity: 0.45; } }
+
+/* "make it an app" tip on phones and tablets */
+#install-tip { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 10px); transform: translateX(-50%); z-index: 30; width: min(560px, calc(100% - 20px)); display: flex; gap: 10px; align-items: center; padding: 12px 12px 12px 16px; border-radius: 14px; background: rgba(24, 27, 31, 0.96); border: 1px solid #f7c15e55; box-shadow: 0 8px 30px #000a; }
+#install-tip[hidden] { display: none; }
+#install-tip > div { flex: 1; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #c3c8d0; }
+#install-tip b { color: #fff; font-size: 14px; }
+#install-go { background: #f7c15e; color: #111; font-weight: 600; }
+
+/* legend rows are switches */
+#legend label.lg-row { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+#legend label.lg-row input { margin: 0; width: 14px; height: 14px; accent-color: #f7c15e; }
+.lg-hint { font-weight: 400; color: #7f8590; }
+#legend-body { min-width: 290px; }
+#legend label.lg-row { white-space: normal; line-height: 1.35; }
