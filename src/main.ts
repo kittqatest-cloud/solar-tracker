@@ -2713,6 +2713,8 @@ async function main(): Promise<void> {
     requestAnimationFrame(frame);
   }
 
+  // development only (stripped from the site build): jump to any object from the console
+  if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__go = (sel: Selection) => { select(sel); flyTo(sel); };
   $("#loading").remove();
   requestAnimationFrame(frame);
 }

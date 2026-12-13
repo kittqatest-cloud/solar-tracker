@@ -546,9 +546,55 @@ void main() {
 }`;
 
 /** A planet's moon with its NASA surface map (public/textures/moons). */
+/**
+ * Moons that are not quite balls. Real triaxial sizes relative to the mean radius, in the order
+ * x = toward the planet (main.ts turns x to it: all of these are tidally locked), y = the pole,
+ * z = along the orbit. Phobos (27 x 22 x 18 km) and Deimos (15 x 12 x 11 km) are lumpy, with
+ * Phobos's crater Stickney; Mimas is stretched toward Saturn by 5 %; Iapetus is flattened and
+ * carries its 20 km equatorial ridge; the rest differ from a ball by 0.5-2 %.
+ */
+interface Shape { axes: [number, number, number]; bumps?: number; seed?: number; crater?: [number, number, number]; ridge?: number }
+const IRREGULAR: Record<string, Shape> = {
+  phobos: { axes: [1.17, 0.82, 1.03], bumps: 0.09, seed: 11, crater: [0.656, -0.02, 0.755] }, // Stickney, ~49° W
+  deimos: { axes: [1.26, 0.82, 0.97], bumps: 0.06, seed: 23 },
+  mimas: { axes: [1.048, 0.962, 0.992] },
+  enceladus: { axes: [1.018, 0.985, 0.997] },
+  tethys: { axes: [1.014, 0.991, 0.995] },
+  miranda: { axes: [1.02, 0.988, 0.993] },
+  iapetus: { axes: [1.015, 0.97, 1.015], ridge: 0.026 },
+  io: { axes: [1.004, 0.997, 0.999] },
+};
+
+function irregularGeometry(radius: number, shape: Shape): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(radius, 128, 64);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const v = new THREE.Vector3();
+  const crater = shape.crater ? new THREE.Vector3(...shape.crater).normalize() : null;
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i).normalize();
+    let r = 1;
+    if (shape.bumps) r += shape.bumps * (fbm3(v.x * 2.2, v.y * 2.2, v.z * 2.2, 5, shape.seed ?? 1) - 0.5) * 2;
+    if (crater) {
+      // a bowl about 9 km across with a raised rim
+      const d = v.angleTo(crater);
+      const w = 0.42;
+      if (d < w * 1.3) r -= 0.16 * Math.max(0, 1 - (d / w) ** 2) - 0.03 * Math.exp(-(((d - w) / 0.08) ** 2));
+    }
+    if (shape.ridge) {
+      // a narrow wall right on the equator (y = 0), highest across one hemisphere and fading out
+      const along = Math.max(0, Math.atan2(v.z, v.x) / Math.PI + 0.6);
+      r += shape.ridge * Math.exp(-((v.y / 0.025) ** 2)) * Math.min(1, along);
+    }
+    pos.setXYZ(i, v.x * r * radius * shape.axes[0], v.y * r * radius * shape.axes[1], v.z * r * radius * shape.axes[2]);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export function createSatellite(id: string, radius: number): THREE.Mesh {
   const mat = new THREE.MeshStandardMaterial({ map: tex(`moons/${id}.jpg`), roughness: 1, metalness: 0 });
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 96, 48), mat);
+  const shape = IRREGULAR[id];
+  const mesh = new THREE.Mesh(shape ? irregularGeometry(radius, shape) : new THREE.SphereGeometry(radius, 96, 48), mat);
   if (HD_MOONS.has(id)) hdMap(mesh, id, mat);
   return mesh;
 }
