@@ -129,8 +129,7 @@ function uranusTexture(): THREE.Texture {
  * stream sits near 78°N (Cassini); the cloud deck inside it and the polar vortex are drawn
  * in the equirectangular map, so the hexagon turns with the planet.
  */
-function saturnTexture(): THREE.Texture {
-  const w = 2048, h = 1024;
+function saturnTexture(file = "saturn.jpg", w = 2048, h = 1024, onReady?: (t: THREE.Texture) => void): THREE.Texture {
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
@@ -169,8 +168,9 @@ function saturnTexture(): THREE.Texture {
     }
     g.putImageData(data, 0, 0);
     t.needsUpdate = true;
+    onReady?.(t);
   };
-  img.src = TEX + "saturn.jpg";
+  img.src = TEX + file;
   return t;
 }
 
@@ -300,6 +300,89 @@ void main() {
   gl_FragColor = vec4(c * 1.25, 1.0);
 }`;
 
+// ---------- detailed maps on approach ----------
+// Each body starts with a light map (public/textures). When it grows past HD_IN pixels on screen the
+// 4096 x 2048 map from public/textures/hd/ is loaded and swapped in; below HD_OUT it is dropped again,
+// and no more than HD_MAX are kept, so a phone never holds more than a few of them.
+
+const HD_IN = 140, HD_OUT = 50, HD_MAX = 3;
+
+interface HdEntry {
+  mesh: THREE.Mesh;
+  load(done: (t: THREE.Texture) => void): void;
+  apply(t: THREE.Texture | null): void;
+  state: "idle" | "loading" | "on" | "failed";
+  tex: THREE.Texture | null;
+  px: number;
+}
+const hdEntries: HdEntry[] = [];
+let hdBusy = false;
+
+function hdFile(id: string): (done: (t: THREE.Texture) => void) => void {
+  return (done) => loader.load(`${TEX}hd/${id}.jpg`, (t) => {
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    done(t);
+  }, undefined, () => done(null as unknown as THREE.Texture));
+}
+
+/** Swap mat.map for the detailed map of id while the body is big on screen. */
+function hdMap(mesh: THREE.Mesh, id: string, mat: THREE.MeshStandardMaterial): void {
+  const base = mat.map;
+  hdEntries.push({
+    mesh, load: hdFile(id), state: "idle", tex: null, px: 0,
+    apply(t) { mat.map = t ?? base; mat.needsUpdate = true; },
+  });
+}
+
+const _p = new THREE.Vector3();
+const _s = new THREE.Vector3();
+/** Call once a frame: loads detailed maps for bodies that fill the screen, drops far ones. */
+export function updateDetailedMaps(camera: THREE.PerspectiveCamera, viewHeight: number): void {
+  const k = viewHeight / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+  for (const e of hdEntries) {
+    if (!e.mesh.geometry.boundingSphere) e.mesh.geometry.computeBoundingSphere();
+    e.mesh.getWorldPosition(_p);
+    e.mesh.getWorldScale(_s);
+    const r = e.mesh.geometry.boundingSphere!.radius * Math.max(_s.x, _s.y, _s.z);
+    const d = Math.max(camera.position.distanceTo(_p) - r, r * 0.05);
+    e.px = visibleInScene(e.mesh) ? (r / d) * k : 0;
+  }
+  for (const e of hdEntries) {
+    if (e.state === "on" && e.px < HD_OUT) {
+      e.apply(null);
+      e.tex?.dispose();
+      e.tex = null;
+      e.state = "idle";
+    }
+  }
+  const on = hdEntries.filter((e) => e.state === "on").sort((a, b) => a.px - b.px);
+  while (on.length > HD_MAX) {
+    const e = on.shift()!;
+    e.apply(null);
+    e.tex?.dispose();
+    e.tex = null;
+    e.state = "idle";
+  }
+  if (hdBusy) return;
+  const next = hdEntries.filter((e) => e.state === "idle" && e.px > HD_IN).sort((a, b) => b.px - a.px)[0];
+  if (!next) return;
+  hdBusy = true;
+  next.state = "loading";
+  next.load((t) => {
+    hdBusy = false;
+    if (!t) { next.state = "failed"; return; } // no detailed map on this site: keep the light one
+    next.tex = t;
+    next.state = "on";
+    next.apply(t);
+  });
+}
+
+function visibleInScene(o: THREE.Object3D): boolean {
+  for (let x: THREE.Object3D | null = o; x; x = x.parent) if (!x.visible) return false;
+  return true;
+}
+
 // ---------- factories ----------
 
 export interface PlanetVisual {
@@ -321,11 +404,19 @@ export function createPlanet(id: string, radius: number): PlanetVisual {
       uSunDir: { value: new THREE.Vector3(1, 0, 0) },
     };
     spin.add(new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms, vertexShader: earthVertex, fragmentShader: earthFragment })));
-    const clouds = new THREE.Mesh(
-      new THREE.SphereGeometry(radius * 1.008, 96, 48),
-      new THREE.MeshStandardMaterial({ map: tex("earth_clouds.png"), transparent: true, depthWrite: false, roughness: 1 }),
-    );
+    const cloudMat = new THREE.MeshStandardMaterial({ map: tex("earth_clouds.png"), transparent: true, depthWrite: false, roughness: 1 });
+    const clouds = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.008, 96, 48), cloudMat);
     spin.add(clouds);
+    // the detailed cloud map is a grey JPEG: it serves as both colour and transparency
+    const baseClouds = cloudMat.map;
+    hdEntries.push({
+      mesh: clouds, load: hdFile("earth_clouds"), state: "idle", tex: null, px: 0,
+      apply(t) {
+        cloudMat.map = t ?? baseClouds;
+        cloudMat.alphaMap = t;
+        cloudMat.needsUpdate = true;
+      },
+    });
     const atmo = new THREE.Mesh(
       new THREE.SphereGeometry(radius * 1.035, 64, 32),
       new THREE.ShaderMaterial({
@@ -343,7 +434,19 @@ export function createPlanet(id: string, radius: number): PlanetVisual {
     const map = id === "saturn" ? saturnTexture() : maps[id] ? tex(maps[id]) : id === "mercury" ? mercuryTexture() : uranusTexture();
     // NASA's Saturn map is very saturated; tone it toward the observed pale gold
     const color = id === "saturn" ? new THREE.Color(0.92, 0.88, 0.8) : new THREE.Color(1, 1, 1);
-    spin.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map, color, roughness: 1, metalness: 0 })));
+    const mat = new THREE.MeshStandardMaterial({ map, color, roughness: 1, metalness: 0 });
+    const mesh = new THREE.Mesh(geo, mat);
+    spin.add(mesh);
+    if (id === "saturn") {
+      // the detailed Saturn gets the same polar hexagon painted in
+      hdEntries.push({
+        mesh, state: "idle", tex: null, px: 0,
+        load: (done) => { saturnTexture("hd/saturn.jpg", 4096, 2048, done); },
+        apply(t) { mat.map = t ?? map; mat.needsUpdate = true; },
+      });
+    } else if (id !== "uranus") {
+      hdMap(mesh, id, mat);
+    }
     if (id === "venus" || id === "mars" || id === "neptune" || id === "uranus") {
       const tint: Record<string, [number, number, number]> = {
         venus: [1.0, 0.85, 0.55], mars: [1.0, 0.6, 0.45], neptune: [0.35, 0.55, 1.0], uranus: [0.55, 0.9, 1.0],
@@ -406,10 +509,10 @@ export function createSun(radius: number): { mesh: THREE.Mesh; update(jd: number
 }
 
 export function createMoon(radius: number): THREE.Mesh {
-  return new THREE.Mesh(
-    new THREE.SphereGeometry(radius, 96, 48),
-    new THREE.MeshStandardMaterial({ map: tex("moon.jpg"), roughness: 1, metalness: 0 }),
-  );
+  const mat = new THREE.MeshStandardMaterial({ map: tex("moon.jpg"), roughness: 1, metalness: 0 });
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 128, 64), mat);
+  hdMap(mesh, "moon", mat);
+  return mesh;
 }
 
 const starVertex = /* glsl */ `
@@ -444,11 +547,14 @@ void main() {
 
 /** A planet's moon with its NASA surface map (public/textures/moons). */
 export function createSatellite(id: string, radius: number): THREE.Mesh {
-  return new THREE.Mesh(
-    new THREE.SphereGeometry(radius, 64, 32),
-    new THREE.MeshStandardMaterial({ map: tex(`moons/${id}.jpg`), roughness: 1, metalness: 0 }),
-  );
+  const mat = new THREE.MeshStandardMaterial({ map: tex(`moons/${id}.jpg`), roughness: 1, metalness: 0 });
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 96, 48), mat);
+  if (HD_MOONS.has(id)) hdMap(mesh, id, mat);
+  return mesh;
 }
+
+/** Moons with a detailed map in public/textures/hd (data/fetch_hd_maps.py). */
+const HD_MOONS = new Set(["io", "europa", "ganymede", "callisto", "titan", "triton", "mimas", "enceladus", "tethys", "dione", "rhea", "iapetus"]);
 
 /** Point stars found on the NASA Tycho map by data/make_sky.py: [ra, dec, brightness, r, g, b]. */
 function createStarPoints(stars: number[][]): THREE.Points {

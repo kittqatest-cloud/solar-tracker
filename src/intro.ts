@@ -1,10 +1,11 @@
-// Start screen: from the Local Group (Andromeda, Triangulum, the Magellanic Clouds) the camera
+// Start screen: it opens with the Big Bang (src/bigbang.ts); then, from the Local Group (Andromeda, Triangulum, the Magellanic Clouds) the camera
 // closes in on the Milky Way, which then turns slowly with "You are here" at the Solar System.
 // Neighbours sit at their real directions and distances (galactic l, b, d from the Sun).
 // The galaxy is a schematic after the published structure (a barred spiral about 100,000
 // light-years across, the Sun ~26,000 ly from the centre in the Orion Spur), not a photo.
 import * as THREE from "three";
 import { mulberry32 } from "./noise";
+import { BANG_S, createBigBang } from "./bigbang";
 
 export type IntroChoice = "start" | "help";
 
@@ -184,9 +185,12 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
         </div>
         <div class="intro-note">Млечный Путь: ESA/Gaia/DPAC, Stefan Payne-Wardenaar (CC BY-SA 3.0 IGO). Соседи стоят на своих настоящих местах.</div>
       </div>
-      <div id="intro-dist"><b id="intro-ly">—</b><span>light-years from the Sun</span></div>
-      <div id="intro-labels"></div>
-      <div id="intro-here"><span class="ring"></span><b>Sun</b><span>You are here</span></div>`;
+      <div id="intro-flash"></div>
+      <div id="intro-era"><b>The Big Bang</b><span>13.8 billion years ago</span></div>
+      <div id="intro-skip">Нажмите, чтобы пропустить</div>
+      <div id="intro-dist" style="opacity:0"><b id="intro-ly">—</b><span>light-years from the Sun</span></div>
+      <div id="intro-labels" style="opacity:0"></div>
+      <div id="intro-here" style="opacity:0"><span class="ring"></span><b>Sun</b><span>You are here</span></div>`;
     root.appendChild(wrap);
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -229,13 +233,57 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
       renderer.setSize(window.innerWidth, window.innerHeight);
     };
     window.addEventListener("resize", onResize);
+    const bang = createBigBang(window.innerWidth / window.innerHeight);
+    let bangOn = true;
+    let bang0: number | null = null;
+    const flashEl = wrap.querySelector<HTMLElement>("#intro-flash")!;
+    const eraEl = wrap.querySelector<HTMLElement>("#intro-era")!;
+    const skipEl = wrap.querySelector<HTMLElement>("#intro-skip")!;
+    const distEl = wrap.querySelector<HTMLElement>("#intro-dist")!;
+    renderer.autoClear = false;
+    // a tap on the picture skips the opening and lands on the resting view
+    renderer.domElement.addEventListener("pointerdown", () => {
+      if (leaving) return;
+      const now = performance.now();
+      bang0 = now - BANG_S * 1000;
+      t0 = now - OPEN_MS;
+    });
 
     let frame = 0;
     let leaving: { t0: number; choice: IntroChoice } | null = null;
     const v = new THREE.Vector3();
     const startPos = camera.position.clone();
     const loop = (now: number) => {
+      if (bang0 === null) bang0 = now;
+      const bt = (now - bang0) / 1000;
+      let bangVis = 0;
+      if (bangOn) {
+        const flash = bang.update(Math.min(bt, BANG_S));
+        bangVis = bang.visibility(bt);
+        flashEl.style.opacity = String(flash);
+        eraEl.style.opacity = String(Math.max(0, Math.min(1, bt / 0.6, (3.8 - bt) / 0.8)));
+        if (bangVis <= 0) {
+          bangOn = false;
+          bang.dispose();
+          flashEl.remove();
+          eraEl.remove();
+        }
+      }
+      // the Local Group appears as the bang fades
+      if (bangVis > 0 && bt < BANG_S - 1.5) {
+        bang.camera.aspect = camera.aspect;
+        bang.camera.updateProjectionMatrix();
+        renderer.clear();
+        renderer.render(bang.scene, bang.camera);
+        distEl.style.opacity = "0";
+        here.style.opacity = "0";
+        labelBox.style.opacity = "0";
+        frame = requestAnimationFrame(loop);
+        return;
+      }
       if (t0 === null) t0 = now;
+      distEl.style.opacity = String(1 - bangVis);
+      labelBox.style.opacity = String(1 - bangVis);
       const op = Math.min(1, (now - t0) / OPEN_MS);
       if (!leaving && op < 1) {
         // the approach: distance shrinks logarithmically, direction and aim blend to the resting pose
@@ -251,6 +299,7 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
         group.rotation.y = -(now - restSince) / 60000; // a slow turn
       }
       textEl.style.opacity = leaving ? "0" : String(Math.max(0, Math.min(1, (op - 0.75) / 0.2)));
+      skipEl.style.opacity = leaving || op > 0.7 ? "0" : "1";
       here.style.opacity = leaving ? "0" : String(Math.max(0, Math.min(1, (op - 0.85) / 0.15)));
       if (leaving) {
         // fly toward the Sun, then fade out
@@ -279,7 +328,15 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
         f.mat.opacity = f.base * Math.max(0, Math.min(1, (f.size * 8 - dist) / (f.size * 5)));
       }
       if (farGlow) farGlow.opacity = 0.55 * Math.max(0, Math.min(1, (camera.position.length() - 400) / 800));
+      renderer.clear();
       renderer.render(scene, camera);
+      if (bangVis > 0) {
+        // the last of the cooling matter thins out over the galaxies
+        bang.scene.traverse((o) => {
+          if (o instanceof THREE.Points || o instanceof THREE.Sprite) (o.material as THREE.Material).opacity *= bangVis;
+        });
+        renderer.render(bang.scene, bang.camera);
+      }
       const sunWorld = sun.clone().applyMatrix4(group.matrixWorld);
       const ly = camera.position.distanceTo(sunWorld) * 1000;
       lyEl.textContent = ly >= 1 ? Math.round(ly).toLocaleString("ru-RU") : ly.toLocaleString("ru-RU", { maximumSignificantDigits: 2 });

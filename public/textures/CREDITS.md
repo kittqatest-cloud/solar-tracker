@@ -17,3 +17,18 @@ the stars are detected as brightness peaks and drawn as points, the rest is the 
 moons/*.jpg: NASA 3D Resources ("Images and Textures", e.g. "Jupiter - Io (A)"). For Miranda, Ariel,
 Umbriel, Titania, Oberon and Triton the never-imaged (black) parts are filled with a flat mean colour by
 data/fill_moon_maps.py; the untouched maps are in moons/original/.
+
+## Detailed maps (hd/)
+
+The app loads these 4096 x 2048 maps only while a body is large on screen (src/visuals.ts,
+`updateDetailedMaps`). They are made by data/fetch_hd_maps.py, which lines each one up with the light
+map above and gives black-and-white mosaics the colour of the light map.
+
+| File | Source |
+|---|---|
+| hd/mercury, venus, mars, jupiter, saturn, neptune, earth_clouds | Solar System Scope, https://www.solarsystemscope.com/textures/, CC BY 4.0 (based on NASA data) |
+| hd/moon | NASA SVS CGI Moon Kit, lroc_color_poles_4k.tif (LRO), public domain |
+| hd/io, europa, ganymede, callisto | USGS Astrogeology, Voyager and Galileo SSI global mosaics, public domain |
+| hd/titan | USGS Astrogeology, Cassini ISS global mosaic, public domain |
+| hd/triton | USGS Astrogeology, Voyager 2 colour mosaic (gaps filled), public domain |
+| hd/mimas, enceladus, tethys, dione, rhea, iapetus | NASA/JPL-Caltech/Space Science Institute/Lunar and Planetary Institute, Cassini colour maps (Wikimedia Commons), public domain |

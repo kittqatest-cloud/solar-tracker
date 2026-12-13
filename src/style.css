@@ -193,6 +193,12 @@ details label.range input { flex: 1; }
 .intro-gal span { font-size: 11px; color: #9aa0a8; translate: -50% 0; }
 .intro-text { transition: opacity 0.3s; }
 
+#intro-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+#intro-era { position: absolute; top: 14vh; left: 0; right: 0; text-align: center; pointer-events: none; opacity: 0; color: #e9edf2; text-shadow: 0 2px 12px #000; }
+#intro-era b { display: block; font-size: clamp(22px, 4vw, 34px); font-weight: 600; letter-spacing: 0.04em; }
+#intro-era span { font-size: 14px; color: #aab1ba; }
+#intro-skip { position: absolute; left: 18px; bottom: 14px; font-size: 12px; color: #6f7681; pointer-events: none; transition: opacity 0.4s; }
+
 /* ---------- help ---------- */
 #help-open-2 { font-weight: 600; font-size: 15px; }
 .help-open { width: 100%; margin-bottom: 10px; background: #2c3138; font-weight: 500; }

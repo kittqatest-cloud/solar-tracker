@@ -22,7 +22,7 @@ import {
   positionFromE, solveKepler, type Vec3,
 } from "./orbit";
 import { PLANETS, planetElements, planetPosition } from "./planets";
-import {
+import { updateDetailedMaps,
   createDustDisk, createMoon, createOortCloud, createPlanet, createRing, createSatellite, createSky, createSun, eclipticToLatLon,
   latLonToEcliptic, type PlanetVisual, rockGeometry,
 } from "./visuals";
@@ -2469,6 +2469,7 @@ async function main(): Promise<void> {
       }
     }
 
+    updateDetailedMaps(camera, renderer.domElement.clientHeight);
     renderer.render(scene, camera);
     // labels must not pile up: keep the most important one where they overlap
     if (now - declutterTimer > 120) {
