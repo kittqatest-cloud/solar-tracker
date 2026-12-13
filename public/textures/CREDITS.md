@@ -32,3 +32,7 @@ map above and gives black-and-white mosaics the colour of the light map.
 | hd/titan | USGS Astrogeology, Cassini ISS global mosaic, public domain |
 | hd/triton | USGS Astrogeology, Voyager 2 colour mosaic (gaps filled), public domain |
 | hd/mimas, enceladus, tethys, dione, rhea, iapetus | NASA/JPL-Caltech/Space Science Institute/Lunar and Planetary Institute, Cassini colour maps (Wikimedia Commons), public domain |
+
+pale_blue_dot.jpg: "Pale Blue Dot Revisited" (PIA23645), Voyager 1, 14 February 1990, reprocessed 2020,
+NASA/JPL-Caltech, public domain (via Wikimedia Commons). The quote shown with it is from Carl Sagan,
+"Pale Blue Dot" (1994).

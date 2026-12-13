@@ -199,6 +199,22 @@ details label.range input { flex: 1; }
 #intro-era span { font-size: 14px; color: #aab1ba; }
 #intro-skip { position: absolute; left: 18px; bottom: 14px; font-size: 12px; color: #6f7681; pointer-events: none; transition: opacity 0.4s; }
 
+#pale-dot { position: fixed; inset: 0; z-index: 61; background: #000; overflow: hidden; cursor: pointer; }
+#pale-dot .pd-photo { position: absolute; inset: 0; background-size: cover; background-position: 59% 52%; transform-origin: 59% 52%; transform: scale(1); }
+#pale-dot.playing .pd-photo { animation: pd-zoom 12s ease-out forwards; }
+@keyframes pd-zoom { to { transform: scale(1.35); } }
+#pale-dot::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 48%; background: linear-gradient(transparent, rgba(0, 0, 0, 0.78)); pointer-events: none; }
+#pale-dot .pd-quote, #pale-dot .pd-note { z-index: 1; }
+#pale-dot .pd-ring { position: absolute; left: 59%; top: 52%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border: 1.5px solid #f7c15e; border-radius: 50%; opacity: 0; }
+#pale-dot.playing .pd-ring { animation: pd-in 1.2s 1.8s ease forwards; }
+#pale-dot .pd-quote { position: absolute; left: 0; right: 0; bottom: 12vh; margin: 0; padding: 0 24px; text-align: center; color: #fff; text-shadow: 0 2px 14px #000; opacity: 0; }
+#pale-dot.playing .pd-quote { animation: pd-in 1.6s 3s ease forwards; }
+#pale-dot blockquote { margin: 0 auto 10px; max-width: 760px; font-size: clamp(20px, 3.4vw, 32px); font-weight: 500; font-style: italic; }
+#pale-dot .pd-ru { color: #d4d9e0; font-size: 15px; margin-bottom: 10px; }
+#pale-dot figcaption { color: #f7c15e; font-size: 14px; }
+#pale-dot .pd-note { position: absolute; left: 0; right: 0; bottom: 16px; text-align: center; font-size: 11px; color: #8a919b; padding: 0 16px; }
+@keyframes pd-in { to { opacity: 1; } }
+
 /* ---------- help ---------- */
 #help-open-2 { font-weight: 600; font-size: 15px; }
 .help-open { width: 100%; margin-bottom: 10px; background: #2c3138; font-weight: 500; }

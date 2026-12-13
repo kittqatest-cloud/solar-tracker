@@ -326,14 +326,17 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
         const d = Math.exp(Math.log(d0) + (Math.log(0.0002) - Math.log(d0)) * ease);
         camera.position.copy(target).addScaledVector(dir.normalize(), d);
         camera.lookAt(target);
-        wrap.style.opacity = String(1 - Math.max(0, (t - 0.82) / 0.18));
+        if (dot) dot.style.opacity = String(Math.max(0, (t - 0.82) / 0.18));
+        else wrap.style.opacity = String(1 - Math.max(0, (t - 0.82) / 0.18));
         if (t >= 1) {
           cancelAnimationFrame(frame);
           window.removeEventListener("resize", onResize);
           renderer.dispose();
           renderer.forceContextLoss();
           wrap.remove();
-          resolve(leaving.choice);
+          const choice = leaving.choice;
+          if (dot) playPaleBlueDot(dot).then(() => resolve(choice));
+          else resolve(choice);
           return;
         }
       }
@@ -370,13 +373,68 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
       frame = requestAnimationFrame(loop);
     };
     frame = requestAnimationFrame(loop);
+    let dot: HTMLElement | null = null;
     const leave = (choice: IntroChoice) => {
       if (leaving) return;
+      if (choice === "start" && paleBlueDotDue()) {
+        dot = paleBlueDotCard();
+        root.appendChild(dot);
+      }
       startPos.copy(camera.position);
       leaving = { t0: clock, choice };
       wrap.classList.add("leaving");
     };
     wrap.querySelector("#intro-start")!.addEventListener("click", () => leave("start"));
     wrap.querySelector("#intro-help")!.addEventListener("click", () => leave("help"));
+  });
+}
+
+// ---------- the Pale Blue Dot ----------
+// After the flight into the Solar System, once a day: Voyager 1's picture of Earth from six billion
+// kilometres, with a line from Carl Sagan. A tap or 12 seconds moves on.
+
+const DOT_KEY = "paleBlueDotShown";
+
+function paleBlueDotDue(): boolean {
+  try {
+    const last = Number(localStorage.getItem(DOT_KEY) ?? 0);
+    return Date.now() - last > 20 * 3600 * 1000;
+  } catch {
+    return true;
+  }
+}
+
+function paleBlueDotCard(): HTMLElement {
+  const el = document.createElement("div");
+  el.id = "pale-dot";
+  el.style.opacity = "0";
+  el.innerHTML = `
+    <div class="pd-photo" style="background-image:url(${import.meta.env.BASE_URL}textures/pale_blue_dot.jpg)"></div>
+    <div class="pd-ring"></div>
+    <figure class="pd-quote">
+      <blockquote>Look again at that dot. That's here. That's home. That's us.</blockquote>
+      <div class="pd-ru">«Взгляните ещё раз на эту точку. Это здесь. Это наш дом. Это мы».</div>
+      <figcaption>— Carl Sagan, <i>Pale Blue Dot</i>, 1994</figcaption>
+    </figure>
+    <div class="pd-note">Земля с расстояния 6 млрд км: снимок «Вояджера-1», 14 февраля 1990 г. (NASA/JPL-Caltech). Нажмите, чтобы продолжить</div>`;
+  return el;
+}
+
+function playPaleBlueDot(el: HTMLElement): Promise<void> {
+  try { localStorage.setItem(DOT_KEY, String(Date.now())); } catch { /* private mode */ }
+  el.classList.add("playing");
+  return new Promise((done) => {
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      el.style.transition = "opacity 1.2s";
+      el.style.opacity = "0";
+      setTimeout(() => { el.remove(); }, 1300);
+      done();
+    };
+    // give the reader a moment before a tap counts, so the click that started the flight does not skip it
+    setTimeout(() => el.addEventListener("pointerdown", finish), 600);
+    setTimeout(finish, 12000);
   });
 }
