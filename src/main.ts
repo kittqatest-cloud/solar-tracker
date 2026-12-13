@@ -5,7 +5,8 @@ import { AsteroidCloud } from "./asteroids";
 import {
   CLASS_TEXT, moonGeocentric, PLANET_FACTS, PLANET_GENITIVE, SATELLITES, SEARCH_ALIASES, spacecraftGeocentric, TELESCOPES,
 } from "./bodies";
-import { type Approach, loadData, type MoonData } from "./data";
+import { type Approach, type ImpactObject, loadData, type MoonData, type VirtualImpactor } from "./data";
+import { bestImpactDate, buildImpact, type ImpactScenario, impactEffects, impactorPosition } from "./impact";
 import { loadModel, ModelViewer, MODEL_FILES } from "./modelViewer";
 import {
   AU_KM, dateFromJd, diameterFromH, distance, jdFromDate, K_GAUSS, LD_AU, orbitPath, periodDays,
@@ -23,8 +24,11 @@ function satOffset(m: MoonData, jd: number): Vec3 {
 // ---------- helpers ----------
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
-const JD_MIN = jdFromDate(new Date("1900-01-01T00:00:00Z"));
-const JD_MAX = jdFromDate(new Date("2100-01-01T00:00:00Z"));
+// wide range for impact scenarios (Sentry dates reach the 2880s); accuracy drops far from today
+const JD_MIN = jdFromDate(new Date("1800-01-01T00:00:00Z"));
+const JD_MAX = jdFromDate(new Date("3000-01-01T00:00:00Z"));
+const JD_GOOD_FROM = jdFromDate(new Date("1950-01-01T00:00:00Z"));
+const JD_GOOD_TO = jdFromDate(new Date("2050-01-01T00:00:00Z"));
 const SUN_RADIUS = 695_700 / AU_KM;
 const MOON_RADIUS = 1737.4 / AU_KM;
 
@@ -146,6 +150,18 @@ function label(text: string, cls = ""): CSS2DObject {
   div.className = `label ${cls}`;
   div.textContent = text;
   return new CSS2DObject(div);
+}
+
+/**
+ * Size to draw a tiny object at: up close it is enlarged to a fixed share k of the camera
+ * distance so it can be seen; between `near` and `far` (AU) the enlargement fades out, so on
+ * zooming out it shrinks back to its real (invisible) size instead of dwarfing the planets.
+ * Returns 0 when it should not be drawn.
+ */
+function enlargedSize(real: number, camDist: number, k: number, near: number, far: number): number {
+  const fade = Math.min(1, Math.max(0, (far - camDist) / (far - near)));
+  const size = Math.max(real, k * camDist * fade * fade);
+  return size * 400 < camDist ? 0 : size; // below ~0.1° it is not worth drawing
 }
 
 function orbitLine(points: Vec3[], color: number, opacity: number): THREE.Line {
@@ -350,7 +366,10 @@ async function main(): Promise<void> {
   scene.add(selGroup);
   let selOrbit: THREE.Object3D | null = null;
   let selOrbitFollowsEarth = false;
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x9a8f84, roughness: 0.95, metalness: 0.02, vertexColors: true });
+  const rockMat = new THREE.MeshStandardMaterial({
+    color: 0x9a8f84, roughness: 0.95, metalness: 0.02, vertexColors: true,
+    emissive: 0x2a2622, // faint fill so the night side is not pure black
+  });
   let rock: THREE.Mesh | null = null;
 
   // ---------- state ----------
@@ -415,6 +434,13 @@ async function main(): Promise<void> {
       case "asteroid": return 0.0004;
       case "approach": return 0.06;
     }
+  }
+
+  /** Make the selection the centre of rotation, keeping the current zoom (a short glide). */
+  function centerOn(sel: Selection): void {
+    if (state.camMode === "fixed") return;
+    const dist = camera.position.distanceTo(controls.target);
+    flyTo(sel, Math.max(dist, viewDistance(sel)));
   }
 
   function flyTo(sel: Selection, dist = viewDistance(sel)): void {
@@ -539,6 +565,14 @@ async function main(): Promise<void> {
         const odds = sentry.ip > 0 ? `1 из ${nf(0).format(1 / sentry.ip)}` : "—";
         html += `<div class="note danger">В списке риска NASA Sentry: вероятность удара ${odds} (${escapeHtml(sentry.range)}).</div>`;
       }
+      const imp = impactByDes.get(pdes);
+      if (imp?.vis.length) {
+        html += `<h3 class="sec">Возможные удары (NASA Sentry)</h3><div class="vi-list">${imp.vis.slice(0, 6).map((v, i) => `
+          <div class="vi-row"><div class="vi-main">${fmtDay(v.jd)}<div class="vi-sub">шанс 1 из ${nf(0).format(1 / v.ip)} · ${fmtMt(v.energy)}</div></div>
+          <button data-vi="${i}">Запустить</button></div>`).join("")}</div>`;
+      }
+      html += `<div class="secondary small">Что если он врежется…</div><div class="whatif">
+        <button data-whatif="earth">в Землю</button><button data-whatif="moon">в Луну</button><button data-whatif="mars">в Марс</button></div>`;
       html += "<table>";
       html += `<tbody id="live">${liveRows(sel, false)}</tbody>`;
       html += row("Ближе всего к Солнцу", `${nf(3).format(el.a * (1 - el.e))} а. е.`);
@@ -651,6 +685,24 @@ async function main(): Promise<void> {
   });
 
   cardBody.addEventListener("click", (ev) => {
+    const viBtn = (ev.target as HTMLElement).closest("[data-vi]") as HTMLElement | null;
+    if (viBtn && state.selection?.kind === "asteroid") {
+      const k = state.selection.k;
+      const imp = impactByDes.get(data.info.pdes[k])!;
+      startScenario({ k, target: "earth", vi: imp.vis[Number(viBtn.dataset.vi)], imp });
+      return;
+    }
+    const wiBtn = (ev.target as HTMLElement).closest("[data-whatif]") as HTMLElement | null;
+    if (wiBtn && state.selection?.kind === "asteroid") {
+      startWhatIf(state.selection.k, wiBtn.dataset.whatif as TargetId);
+      return;
+    }
+    const pbBtn = (ev.target as HTMLElement).closest("[data-pb]") as HTMLElement | null;
+    if (pbBtn && playback) {
+      if (pbBtn.dataset.pb === "again") startScenario(playback.params);
+      if (pbBtn.dataset.pb === "close") stopPlayback();
+      return;
+    }
     const satBtn = (ev.target as HTMLElement).closest("[data-sat]") as HTMLElement | null;
     if (satBtn) {
       const sel: Selection = { kind: "sat", id: satBtn.dataset.sat! };
@@ -676,7 +728,7 @@ async function main(): Promise<void> {
       btn.textContent = camText();
     }
   });
-  $("#card-close").addEventListener("click", () => select(null));
+  $("#card-close").addEventListener("click", () => (playback ? stopPlayback() : select(null)));
 
   // ---------- picking ----------
 
@@ -685,6 +737,7 @@ async function main(): Promise<void> {
     down = { x: e.clientX, y: e.clientY, t: performance.now() };
   });
   renderer.domElement.addEventListener("pointerup", (e) => {
+    if (playback && playback.phase !== "done") return;
     if (!down) return;
     const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
     const quick = performance.now() - down.t < 500;
@@ -711,10 +764,13 @@ async function main(): Promise<void> {
     }
     if (best) {
       select(best.sel);
+      centerOn(best.sel);
       return;
     }
     const k = cloud.pick(state.jd, camera, nx, ny, w, h, 12 * touch);
-    select(k >= 0 ? { kind: "asteroid", k } : null);
+    const picked: Selection | null = k >= 0 ? { kind: "asteroid", k } : null;
+    select(picked);
+    if (picked) centerOn(picked);
   });
 
   function screenRadius(radius: number, pos: THREE.Vector3): number {
@@ -1053,6 +1109,257 @@ async function main(): Promise<void> {
     else camera.setViewOffset(w, h, Math.round(viewShift.x), Math.round(viewShift.y), w, h);
   }
 
+  // ---------- impact scenarios ----------
+
+  type TargetId = "earth" | "moon" | "mars";
+  const marsDef = PLANETS.find((p) => p.id === "mars")!;
+  const TARGETS: Record<TargetId, { name: string; into: string; radiusKm: number; g: number; vEsc: number; airburstBelowM: number; pos: (jd: number) => Vec3; sel: Selection }> = {
+    earth: { name: "Земля", into: "в Землю", radiusKm: 6371, g: 9.81, vEsc: 11.19, airburstBelowM: 60, pos: (jd) => earthPos(jd), sel: { kind: "planet", id: "earth" } },
+    moon: { name: "Луна", into: "в Луну", radiusKm: 1737.4, g: 1.62, vEsc: 2.38, airburstBelowM: 0, pos: (jd) => add(earthPos(jd), moonGeocentric(jd)), sel: { kind: "moon" } },
+    mars: { name: "Марс", into: "в Марс", radiusKm: 3389.5, g: 3.71, vEsc: 5.03, airburstBelowM: 8, pos: (jd) => planetPosition(marsDef, jd), sel: { kind: "planet", id: "mars" } },
+  };
+
+  interface ScenarioParams { k: number; target: TargetId; vi?: VirtualImpactor; imp?: ImpactObject; jdAim?: number }
+  interface Playback {
+    params: ScenarioParams;
+    sc: ImpactScenario;
+    name: string;
+    diameterM: number;
+    phase: "fly" | "boom" | "done";
+    boomStart: number;
+    rock: THREE.Mesh;
+    path: THREE.Line;
+    flash: THREE.Sprite;
+    marker: THREE.Object3D | null;
+    latLon: [number, number] | null;
+  }
+  let playback: Playback | null = null;
+  let pbTextTimer = 0;
+  const scenarioBar = $("#scenario-bar");
+
+  function fmtMt(mt: number): string {
+    if (mt < 0.001) return `${nf(1).format(mt * 1e6)} т`;
+    if (mt < 1) return `${nf(0).format(mt * 1000)} кт`;
+    return `${nf(mt < 10 ? 1 : 0).format(mt)} Мт`;
+  }
+  function fmtDay(jd: number): string {
+    return dateFromJd(jd).toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  }
+  function fmtCountdown(days: number): string {
+    if (days > 2) return `${nf(0).format(Math.floor(days))} сут ${pad(Math.floor((days % 1) * 24))} ч`;
+    const sec = Math.max(0, Math.round(days * 86400));
+    return `${pad(Math.floor(sec / 3600))}:${pad(Math.floor((sec % 3600) / 60))}:${pad(sec % 60)}`;
+  }
+  function diameterM(k: number, imp?: ImpactObject): number {
+    const d = imp?.diameter ?? data.info.diameter[k];
+    if (d) return d * 1000;
+    const [lo, hi] = diameterFromH(cloud.h(k));
+    return Math.sqrt(lo * hi) * 1000;
+  }
+
+  function startWhatIf(k: number, target: TargetId): void {
+    const t = TARGETS[target];
+    const best = bestImpactDate(cloud.elements(k), t.pos, state.jd, 60);
+    if (best.gapAu > 0.1) {
+      cardBody.insertAdjacentHTML("beforeend", `<div class="note danger">Орбита этого астероида ни разу за 60 лет не подходит к цели ближе ${nf(2).format(best.gapAu)} а. е. Чтобы врезаться ${t.into}, ему нужен огромный толчок — такой сценарий нереален.</div>`);
+      return;
+    }
+    startScenario({ k, target, jdAim: best.jd });
+  }
+
+  function startScenario(params: ScenarioParams): void {
+    stopPlayback();
+    const t = TARGETS[params.target];
+    const radius = t.radiusKm / AU_KM;
+    const jdAim = params.vi?.jd ?? params.jdAim!;
+    const sc = buildImpact(cloud.elements(params.k), t.pos, jdAim, radius);
+    select(null);
+    state.follow = null;
+    state.flight = null;
+    state.playing = false;
+    state.reverse = false;
+    const lead = Math.max(30, Math.min(90, sc.blendDays));
+    state.jd = sc.jdContact - lead;
+    controls.enabled = false;
+
+    const rock = new THREE.Mesh(rockGeometry(params.k), rockMat);
+    scene.add(rock);
+    const pts: Vec3[] = [];
+    for (let i = 0; i <= 400; i++) pts.push(impactorPosition(sc, sc.jdContact - lead * 1.5 + (lead * 1.5 * i) / 400));
+    const path = orbitLine(pts, 0xef5b5b, 0.9);
+    scene.add(path);
+    const flash = marker(glowTex, 0xffffff, 0.001, true);
+    flash.visible = false;
+    scene.add(flash);
+    playback = {
+      params, sc, name: data.info.name[params.k], diameterM: diameterM(params.k, params.imp),
+      phase: "fly", boomStart: 0, rock, path, flash, marker: null, latLon: null,
+    };
+    scenarioBar.hidden = false;
+    renderScenarioCard();
+    card.hidden = false;
+    updateTimeUi();
+    $("#rate-label").textContent = "Сценарий удара";
+  }
+
+  function stopPlayback(): void {
+    if (!playback) return;
+    scene.remove(playback.rock, playback.path, playback.flash);
+    playback.rock.geometry.dispose();
+    playback.marker?.removeFromParent();
+    playback = null;
+    scenarioBar.hidden = true;
+    controls.enabled = true;
+    card.hidden = true;
+    updateTimeUi();
+  }
+
+  function scenarioEffects(p: Playback) {
+    const t = TARGETS[p.params.target];
+    const vImp = p.params.vi && p.params.imp?.vImp ? p.params.imp.vImp : Math.hypot(p.sc.vRelKms, t.vEsc);
+    return { vImp, fx: impactEffects(p.diameterM, vImp, p.sc.angleDeg, t.g, t.airburstBelowM, p.params.vi?.energy) };
+  }
+
+  function renderScenarioCard(): void {
+    const p = playback!;
+    const t = TARGETS[p.params.target];
+    const { vImp, fx } = scenarioEffects(p);
+    let html = `<div class="kind">${p.phase === "done" ? "Итог сценария" : "Сценарий удара"}</div>`;
+    html += `<h2>${escapeHtml(p.name)} → ${t.name}</h2>`;
+    html += `<div class="tiles">${tile("Энергия", fmtMt(fx.energyMt), "", "important")}${tile("Скорость", `${nf(1).format(vImp)} км/с`)}${tile("Угол", `${nf(0).format(p.sc.angleDeg)}°`)}</div>`;
+    const hiro = fx.hiroshimas;
+    const cmp = fx.energyMt >= 10 ? `как ${nf(0).format(fx.energyMt / 10)} Тунгусских взрывов` : fx.energyMt >= 0.3 ? `как ${nf(1).format(fx.energyMt / 0.45)} Челябинских метеорита` : `${nf(1).format(fx.energyMt / 0.45 * 100)} % от Челябинского метеорита`;
+    html += `<p>Размер ≈ ${fmtSize(p.diameterM / 1000)}. Энергия как у ${nf(0).format(hiro)} бомб «Хиросима» — ${cmp}.</p>`;
+    if (p.phase === "done") {
+      if (fx.airburst) html += `<div class="note important">Взорвётся в атмосфере на высоте десятков километров, как Челябинский метеорит: кратера не будет, но ударная волна выбьет стёкла в радиусе десятков километров.</div>`;
+      else html += `<div class="note danger">Кратер диаметром около ${fx.craterKm! < 1 ? `${nf(0).format(fx.craterKm! * 1000)} м` : `${nf(1).format(fx.craterKm!)} км`}.</div>`;
+      if (p.latLon) html += `<table>${row("Место удара (условно)", `${nf(0).format(Math.abs(p.latLon[0]))}° ${p.latLon[0] >= 0 ? "с. ш." : "ю. ш."}, ${nf(0).format(Math.abs(p.latLon[1]))}° ${p.latLon[1] >= 0 ? "в. д." : "з. д."}`)}${row("Дата и время (UTC)", fmtUtc(p.sc.jdContact, false))}</table>`;
+    } else {
+      html += `<table>${row("Дата удара (UTC)", fmtUtc(p.sc.jdContact, false))}<tbody id="pb-live"></tbody></table>`;
+    }
+    if (p.params.vi) {
+      html += `<div class="note">Это не прогноз. Самая вероятная орбита ${escapeHtml(p.name)} проходит мимо. Этот вариант — один из ${nf(0).format(p.params.imp?.nImp ?? 1)} возможных по данным NASA Sentry, его шанс 1 из ${nf(0).format(1 / p.params.vi.ip)}.</div>`;
+    } else {
+      html += `<div class="note">Это игра «что если»: реальных данных о таком ударе нет. Дата подобрана как ближайший момент, когда ${t.name.toLowerCase()} оказывается у орбиты астероида.</div>`;
+    }
+    const corrKm = p.sc.residualAu * AU_KM;
+    html += `<p class="secondary small">Поправка к орбите, чтобы попасть точно: ${corrKm < 1e6 ? `${nf(0).format(corrKm)} км` : `${nf(1).format(corrKm / 1e6)} млн км`}${p.sc.residualAu > 0.05 ? " — большая, сценарий маловероятен" : ""}. Место удара на поверхности условное: NASA публикует только коридор риска.</p>`;
+    html += `<div class="actions"><button data-pb="again">Повторить</button><button data-pb="close" class="ghost">Закрыть сценарий</button></div>`;
+    cardBody.innerHTML = html;
+  }
+
+  function stepPlayback(dt: number, now: number): void {
+    const p = playback!;
+    if (p.phase === "fly") {
+      const rem = p.sc.jdContact - state.jd;
+      const rate = Math.max(rem / 1.8, 20 / 86400); // exponential slow-down: ~20 s from three months out
+      state.rate = rate;
+      state.jd = Math.min(p.sc.jdContact, state.jd + rate * dt);
+      if (state.jd >= p.sc.jdContact) {
+        p.phase = "boom";
+        p.boomStart = now;
+        p.rock.visible = false;
+        const t = TARGETS[p.params.target];
+        const hit = add(t.pos(state.jd), p.sc.hitDir.map((x) => x * (t.radiusKm / AU_KM)) as Vec3);
+        toV3(hit, p.flash.position);
+        p.flash.visible = true;
+      }
+    } else if (p.phase === "boom") {
+      const t = (now - p.boomStart) / 1000;
+      const mat = p.flash.material as THREE.SpriteMaterial;
+      p.flash.scale.setScalar(0.02 + 0.9 * Math.min(1, t / 0.5));
+      mat.opacity = Math.max(0, 1 - t / 2.2);
+      if (t > 2.4) finishPlayback();
+    }
+  }
+
+  function finishPlayback(): void {
+    const p = playback!;
+    p.phase = "done";
+    p.flash.visible = false;
+    const t = TARGETS[p.params.target];
+    // mark the impact point on the rotating surface of the target
+    const body: THREE.Object3D = p.params.target === "moon" ? moonMesh : planetVisuals.get(p.params.target)!.body;
+    const dir = toV3(p.sc.hitDir);
+    const local = dir.applyQuaternion(body.quaternion.clone().invert()).normalize();
+    p.latLon = [(Math.asin(local.y) * 180) / Math.PI, (Math.atan2(-local.z, local.x) * 180) / Math.PI];
+    const ring = marker(bracketTex, 0xef5b5b, 0.03);
+    ring.position.copy(local).multiplyScalar(((t.radiusKm / AU_KM) * 1.01) / (body.scale.x || 1));
+    body.add(ring);
+    p.marker = ring;
+    controls.enabled = true;
+    state.follow = t.sel;
+    flyTo(t.sel, (t.radiusKm / AU_KM) * 4);
+    renderScenarioCard();
+    card.hidden = false;
+  }
+
+  function placePlayback(now: number): void {
+    const p = playback!;
+    const t = TARGETS[p.params.target];
+    const tp = t.pos(state.jd);
+    const tp3 = toV3(tp);
+    if (p.phase === "fly") {
+      const a = impactorPosition(p.sc, state.jd);
+      const a3 = toV3(a, p.rock.position);
+      const u = tp3.clone().sub(a3);
+      const d = u.length();
+      u.normalize();
+      const r = t.radiusKm / AU_KM;
+      const c = Math.min(Math.max(d * 0.35, r * 2.2), 0.03);
+      // offset the camera toward the Sun so we see the lit side of the rock, not its night side
+      const toSun = a3.clone().negate().normalize();
+      let side = toSun.clone().addScaledVector(u, -toSun.dot(u));
+      if (side.lengthSq() < 1e-6) side = new THREE.Vector3(0, 1, 0).addScaledVector(u, -u.y);
+      side.normalize();
+      camera.position.copy(a3).addScaledVector(u, -c).addScaledVector(side, c * 0.25);
+      // aim a little ahead of the rock: the rock sits just off centre, the target beyond it
+      controls.target.copy(a3).addScaledVector(u, Math.min(c, d * 0.5));
+      camera.lookAt(controls.target);
+      const real = p.diameterM / 2000 / AU_KM;
+      p.rock.scale.setScalar(Math.max(real, c * 0.06));
+      p.rock.rotation.set(0.3, now / 900, 0.15);
+      p.rock.visible = true;
+      state.exaggerated = p.rock.scale.x > real * 2 ? `астероид увеличен в ${nf(0).format(p.rock.scale.x / real)} раз, иначе его не видно` : "";
+    }
+    if (now - pbTextTimer < 150) return;
+    pbTextTimer = now;
+    const rem = p.sc.jdContact - state.jd;
+    const dKm = distance(impactorPosition(p.sc, state.jd), tp) * AU_KM;
+    $("#sb-title").innerHTML = p.phase === "fly"
+      ? `${escapeHtml(p.name)} → ${t.name} · <span class="count">${fmtCountdown(rem)}</span>`
+      : `${escapeHtml(p.name)}: удар ${t.into.replace("в ", "по ")}`;
+    $("#sb-sub").textContent = p.phase === "fly"
+      ? `${dKm < 1e6 ? `${nf(0).format(dKm)} км` : `${nf(1).format(dKm / 1e6)} млн км`} до цели · время ускорено, у цели замедляется`
+      : fmtUtc(p.sc.jdContact, false) + " UTC";
+    const live = document.getElementById("pb-live");
+    if (live) live.innerHTML = row("До удара", fmtCountdown(rem)) + row("Расстояние", fmtKm(dKm));
+  }
+
+  $("#sb-stop").addEventListener("click", stopPlayback);
+
+  // list of scenario objects in the panel
+  const impactByDes = new Map(data.impacts.map((o) => [o.des, o]));
+  const impactList = $("#impact-list");
+  for (const o of data.impacts.slice(0, 15)) {
+    const k = data.info.pdes.indexOf(o.des);
+    if (k < 0 || !o.vis.length) continue;
+    const top = o.vis[0];
+    const li = document.createElement("li");
+    li.innerHTML = `<div class="im-main"><div>${escapeHtml(o.name)}</div>
+      <div class="im-sub">${o.diameter ? fmtSize(o.diameter) : sizeText(null, cloud.h(k), true)} · ${nf(0).format(o.nImp)} вариант(ов) удара</div></div>
+      <div class="im-odds"><b>${dateFromJd(top.jd).getUTCFullYear()}</b>1 из ${nf(0).format(1 / top.ip)}</div>`;
+    li.addEventListener("click", () => {
+      stopPlayback();
+      const sel: Selection = { kind: "asteroid", k };
+      select(sel);
+      flyTo(sel);
+      closeMobilePanel();
+    });
+    impactList.appendChild(li);
+  }
+  if (!impactList.children.length) impactList.innerHTML = '<li class="secondary">Нет данных</li>';
+
   // ---------- frame loop ----------
 
   const tmpV = new THREE.Vector3();
@@ -1064,7 +1371,8 @@ async function main(): Promise<void> {
   function frame(now: number): void {
     const dt = Math.min(0.25, (now - last) / 1000);
     last = now;
-    if (state.playing) {
+    if (playback) stepPlayback(dt, now);
+    if (state.playing && !playback) {
       state.jd += state.rate * dt * (state.reverse ? -1 : 1);
       if (state.jd < JD_MIN || state.jd > JD_MAX) {
         state.jd = Math.min(JD_MAX, Math.max(JD_MIN, state.jd));
@@ -1132,6 +1440,7 @@ async function main(): Promise<void> {
       }
     }
     updateTrail(jd, state.playing ? state.rate : 0);
+    $("#accuracy-note").hidden = jd > JD_GOOD_FROM && jd < JD_GOOD_TO;
     controls.update();
     updateViewShift();
     sky.position.copy(camera.position);
@@ -1166,20 +1475,23 @@ async function main(): Promise<void> {
       if (b.sel.kind !== "craft" || !b.group.visible) continue;
       const d = camera.position.distanceTo(b.group.position);
       // only the telescope the camera follows gets its (enlarged) model, so it never hides Earth
-      const near = d < 0.003 && sameSel(state.follow, b.sel);
+      const near = d < 0.004 && sameSel(state.follow, b.sel);
       const mdl = near ? craftModel(b.sel.id, b.group) : (craftModels.get(b.sel.id) ?? null);
       if (mdl && mdl !== "loading") {
         mdl.holder.visible = near;
         if (near) {
           const realSize = 20 / AU_KM; // ~20 m
-          const shown = Math.max(realSize, d * 0.45);
-          mdl.holder.scale.setScalar(shown / mdl.size);
+          const shown = enlargedSize(realSize, d, 0.45, 0.0004, 0.004);
+          mdl.holder.visible = shown > 0;
+          mdl.holder.scale.setScalar(Math.max(shown, 1e-12) / mdl.size);
           if (shown > realSize * 2 && sameSel(state.follow, b.sel)) {
             state.exaggerated = `модель увеличена в ${nf(0).format(shown / realSize)} раз, иначе её не видно`;
           }
-          b.marker.visible = false;
-          b.label.visible = false;
-          modelShown = true;
+          if (shown > 0) {
+            b.marker.visible = false;
+            b.label.visible = false;
+            modelShown = true;
+          }
         }
       }
     }
@@ -1191,15 +1503,17 @@ async function main(): Promise<void> {
       toV3(p, rock.position);
       const d = camera.position.distanceTo(rock.position);
       // the enlarged rock only when the camera follows this asteroid, so it never covers Earth
-      rock.visible = d < 0.02 && sameSel(state.follow, sel);
       const real = asteroidRadiusAu(sel.k);
-      const shown = Math.max(real, d * 0.12);
-      rock.scale.setScalar(shown);
+      const shown = enlargedSize(real, d, 0.12, 0.0006, 0.006);
+      rock.visible = shown > 0 && sameSel(state.follow, sel);
+      rock.scale.setScalar(Math.max(shown, 1e-12));
       // spin with a typical 6 h period; fall back to wall-clock time when time runs fast
       const spinT = state.rate > 0.01 ? now / 1000 / 86400 * 4000 : jd;
       rock.rotation.set(0.4, (spinT * Math.PI * 2) / 0.25, 0.2);
       if (rock.visible && shown > real * 1.5) state.exaggerated = `астероид увеличен в ${nf(0).format(shown / real)} раз, форма условная`;
     }
+
+    if (playback) placePlayback(now);
 
     // selection bracket
     const sp = sel ? positionOf(sel, jd) : null;

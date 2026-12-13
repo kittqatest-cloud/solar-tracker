@@ -254,6 +254,49 @@ def fetch_spacecraft(now: datetime) -> list[dict]:
     return out
 
 
+def sentry_date_to_jd(text: str) -> float:
+    """'2880-03-16.99' (UTC, fractional day) to JD."""
+    y, m, d = text.split("-")
+    day = float(d)
+    return date(int(y), int(m), int(day)).toordinal() + 1_721_424.5 + (day - int(day))
+
+
+def fetch_impact_scenarios(sentry: dict[str, dict], catalog: set[str], top: int = 40) -> list[dict]:
+    """Virtual impactors of the most significant Sentry objects that have an orbit in our catalog."""
+    print("Fetching Sentry virtual impactors...")
+    ranked = sorted((d for d in sentry if d in catalog), key=lambda d: -sentry[d]["ps"])[:top]
+    out = []
+    for des in ranked:
+        try:
+            data = get_json(SENTRY, {"des": des})
+        except Exception as exc:  # noqa: BLE001
+            print(f"  {des}: {exc}")
+            continue
+        s = data.get("summary", {})
+        vis = []
+        for row in data.get("data", []):
+            try:
+                vis.append({
+                    "jd": round(sentry_date_to_jd(row["date"]), 4), "date": row["date"],
+                    "ip": float(row["ip"]), "energy": float(row["energy"]),
+                    "ps": float(row["ps"]), "ts": int(row["ts"]) if row.get("ts") not in (None, "") else 0,
+                })
+            except (KeyError, ValueError):
+                continue
+        # most likely first; keep the list short for the app
+        vis.sort(key=lambda v: -v["ip"])
+        out.append({
+            "des": des, "name": s.get("fullname", des).strip(),
+            "vInf": num(s.get("v_inf")), "vImp": num(s.get("v_imp")),
+            "diameter": num(s.get("diameter")), "mass": num(s.get("mass")),
+            "ipTotal": num(s.get("ip")), "psCum": num(s.get("ps_cum")),
+            "nImp": int(s.get("n_imp") or len(vis)), "lastObs": s.get("last_obs"),
+            "vis": vis[:12],
+        })
+    print(f"  {len(out)} objects with impact scenarios")
+    return out
+
+
 # major moons: Horizons id, key, parent planet, mean radius km
 MOONS = [
     ("401", "phobos", "mars", 11.08), ("402", "deimos", "mars", 6.2),
@@ -306,6 +349,8 @@ def main() -> None:
     approaches = fetch_approaches()
     sentry = fetch_sentry()
     info["sentry"] = {des: sentry[des] for des in info["pdes"] if des in sentry}
+    impacts = fetch_impact_scenarios(sentry, set(info["pdes"]))
+    (OUT_DIR / "impacts.json").write_text(json.dumps(impacts, separators=(",", ":")), encoding="utf-8")
     moons = fetch_moons(ref_jd)
     (OUT_DIR / "moons.json").write_text(json.dumps(moons, separators=(",", ":")), encoding="utf-8")
     spacecraft = fetch_spacecraft(now)

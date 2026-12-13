@@ -36,6 +36,7 @@
           </select>
           <button id="btn-now" title="Вернуться в настоящее">Сейчас</button>
         </div>
+        <div id="accuracy-note" class="small" hidden>Дата далеко от сегодняшней: положения планет и астероидов приблизительные</div>
         <div class="transport-sub">
           <span id="rate-label" class="secondary">Как в жизни</span>
           <label class="date-jump secondary">Перейти к дате <input id="inp-date" type="date" /></label>
@@ -57,6 +58,12 @@
           <p class="secondary small">Объекты, которые пройдут ближе 19 расстояний до Луны за 60 дней. Нажми — время перемотается к пролёту.</p>
           <ol id="approaches"></ol>
         </section>
+
+        <details open>
+          <summary>Сценарии удара</summary>
+          <p class="secondary small">Объекты из списка риска NASA Sentry. У каждого есть «виртуальные импакторы» — варианты орбиты в пределах погрешности, при которых он врезается в Землю. Выбери объект и запусти любой вариант.</p>
+          <ul id="impact-list"></ul>
+        </details>
 
         <details>
           <summary>Что показывать</summary>
@@ -113,6 +120,14 @@
       </button>
       <div id="card-body"></div>
     </aside>
+
+    <div id="scenario-bar" class="card" hidden>
+      <div>
+        <div id="sb-title"></div>
+        <div id="sb-sub" class="secondary small"></div>
+      </div>
+      <button id="sb-stop">Остановить</button>
+    </div>
 
     <div id="model-overlay" hidden>
       <div class="mo-head">
