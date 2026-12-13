@@ -3,12 +3,15 @@
 Live 3D view of the Solar System: planets, the Moon, all ~43,000 near-Earth asteroids,
 space telescopes and upcoming close approaches to Earth. UI language: Russian.
 
+Live site: https://kittqatest-cloud.github.io/solar-tracker/ (rebuilt daily with fresh data by GitHub Actions).
+
 ## Run
 
 ```
 npm install        # also copies the Draco decoder into public/draco
 npm run data       # downloads fresh data into public/data (MPC, JPL, CNEOS, Horizons)
 npm run sky        # builds the star points and Milky Way glow from the NASA star map
+python data/fetch_far.py   # main belt and outer Solar System from the full MPC catalog (~95 MB download)
 npm run dev        # http://localhost:5173
 ```
 
