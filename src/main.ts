@@ -1221,7 +1221,7 @@ async function main(): Promise<void> {
   setInterval(updateDataAge, 60_000);
 
   function closeMobilePanel(): void {
-    if (window.innerWidth <= 800) {
+    if (window.matchMedia("(max-width: 800px), (pointer: coarse) and (max-width: 1400px)").matches) {
       $("#panel").classList.remove("open");
       $("#panel-toggle").textContent = "Меню";
     }
@@ -1550,10 +1550,12 @@ async function main(): Promise<void> {
   // Panels cover parts of the canvas; shift the projection so the screen centre of the
   // scene lands in the middle of what is still visible (eased, so opening a card glides).
   const viewShift = { x: 0, y: 0 };
+  const compactLayout = window.matchMedia("(max-width: 800px), (pointer: coarse) and (max-width: 1400px)");
   function updateViewShift(): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const mobile = w <= 800;
+    // the compact layout (phones and touch tablets, see style.css) keeps the menu behind a button
+    const mobile = compactLayout.matches;
     let left = 0, right = w, top = 0, bottom = h;
     const panelBody = $("#panel-body");
     if (!mobile) left = $("#panel").getBoundingClientRect().right;
@@ -1563,8 +1565,9 @@ async function main(): Promise<void> {
     }
     if (!card.hidden) {
       const r = card.getBoundingClientRect();
-      if (mobile) bottom = Math.min(bottom, r.top);
-      else right = r.left;
+      // a sheet across the bottom takes height; a card on the right takes width
+      if (r.left < 20 && r.right > w - 20) bottom = Math.min(bottom, r.top);
+      else right = Math.min(right, r.left);
     }
     const tx = w / 2 - (left + right) / 2;
     const ty = h / 2 - (top + bottom) / 2;
