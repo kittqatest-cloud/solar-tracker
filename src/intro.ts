@@ -10,8 +10,8 @@ import { BANG_S, createBigBang } from "./bigbang";
 export type IntroChoice = "start" | "help";
 
 let markBangOver: () => void = () => {};
-/** Resolves when the Big Bang part is over (or skipped): the app starts its heavy loading then,
- *  so the explosion is not starved of frames on a slow phone. */
+/** Resolves once the opening flight has arrived (or the user skips or starts): the app starts its
+ *  heavy loading then, so the explosion and the flight are not starved of frames on a slow phone. */
 export const bangOver = new Promise<void>((resolve) => { markBangOver = resolve; });
 
 function glowTexture(): THREE.CanvasTexture {
@@ -30,12 +30,12 @@ function glowTexture(): THREE.CanvasTexture {
 /** Width of the map in thousands of light-years, so the Sun lands 26,000 ly from the centre. */
 const GALAXY_SIZE = 137;
 
-function buildGalaxy(): { group: THREE.Group; sun: THREE.Vector3; neighbours: Neighbour[] } {
+function buildGalaxy(onTexture: (t: THREE.Texture) => void): { group: THREE.Group; sun: THREE.Vector3; neighbours: Neighbour[] } {
   const rand = mulberry32(2026);
   const group = new THREE.Group();
   // ESA's Gaia map of the Milky Way (data/prepare_galaxy.py; ESA/Gaia/DPAC, Stefan Payne-Wardenaar,
   // CC BY-SA 3.0 IGO). Units are 1,000 ly; the Sun sits 0.19 of the width below the centre.
-  const tex = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/galaxy.jpg`);
+  const tex = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/galaxy.jpg`, onTexture);
   tex.colorSpace = THREE.SRGBColorSpace;
   const disc = new THREE.Mesh(
     new THREE.PlaneGeometry(GALAXY_SIZE, GALAXY_SIZE),
@@ -206,7 +206,9 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
     // resting pose: the galaxy sits in the upper part, text below
     const restPos = new THREE.Vector3(0, 58, -70); // from beyond the centre, so the Sun is in the upper half
     const restLook = new THREE.Vector3(0, -14, 0);
-    const { group, sun, neighbours } = buildGalaxy();
+    // the galaxy map goes to the GPU as soon as it arrives, while the screen is still dark,
+    // not on the first frame it is seen (that hitch fell right on Andromeda's entrance)
+    const { group, sun, neighbours } = buildGalaxy((t) => renderer.initTexture(t));
     scene.add(group);
     // opening shot: just behind Andromeda, looking past it across the Local Group at the Milky Way
     const m31 = neighbours[1].pos;
@@ -246,6 +248,7 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
     const skipEl = wrap.querySelector<HTMLElement>("#intro-skip")!;
     const distEl = wrap.querySelector<HTMLElement>("#intro-dist")!;
     renderer.autoClear = false;
+    renderer.compile(scene, camera); // shaders of the galaxy scene, before the show starts
     // a tap on the picture skips the opening and lands on the resting view
     renderer.domElement.addEventListener("pointerdown", () => {
       if (leaving) return;
@@ -262,9 +265,9 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
     let clock = 0;
     let prev: number | null = null;
     const loop = (realNow: number) => {
-      // the show runs on its own clock: a stalled frame advances it by at most 1/20 s,
+      // the show runs on its own clock: a stalled frame advances it by at most 0.1 s,
       // so on a slow device the explosion plays slower instead of being skipped
-      clock += prev === null ? 0 : Math.min(realNow - prev, 50);
+      clock += prev === null ? 0 : Math.min(realNow - prev, 100);
       prev = realNow;
       const now = clock;
       if (bang0 === null) bang0 = now;
@@ -275,7 +278,6 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
         bangVis = bang.visibility(bt);
         flashEl.style.opacity = String(flash);
         eraEl.style.opacity = String(Math.max(0, Math.min(1, bt / 0.6, (3.8 - bt) / 0.8)));
-        if (bt > 4.5) markBangOver();
         if (bangVis <= 0) {
           bangOn = false;
           bang.dispose();
@@ -309,6 +311,7 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
         camera.lookAt(look);
         restSince = now;
       } else if (!leaving) {
+        markBangOver(); // the camera has arrived: a calm moment for the app to start loading
         if (camera.position.distanceTo(restPos) > 1e-6) { camera.position.copy(restPos); camera.lookAt(restLook); }
         group.rotation.y = -(now - restSince) / 60000; // a slow turn
       }
@@ -376,6 +379,7 @@ export function showIntro(root: HTMLElement): Promise<IntroChoice> {
     let dot: HTMLElement | null = null;
     const leave = (choice: IntroChoice) => {
       if (leaving) return;
+      markBangOver();
       if (choice === "start" && paleBlueDotDue()) {
         dot = paleBlueDotCard();
         root.appendChild(dot);

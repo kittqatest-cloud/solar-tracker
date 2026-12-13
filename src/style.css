@@ -351,3 +351,8 @@ details label.range input { flex: 1; }
   #card { top: auto; bottom: 0; left: 0; right: 0; width: auto; max-height: 62%; border-radius: 16px 16px 0 0; z-index: 11; }
   #hud-bottom { left: 12px; right: auto; bottom: 64px; }
 }
+
+/* the model's clock is away from the present */
+#time-offset { margin-top: 6px; padding: 5px 8px; border-radius: 8px; background: rgba(247, 193, 94, 0.12); color: #f7c15e; }
+#btn-now.attn { background: #f7c15e; color: #111; font-weight: 600; }
+.share-top { margin-top: 10px; }

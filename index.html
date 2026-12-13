@@ -43,6 +43,7 @@
           <button id="help-open-2" class="icon" title="Что здесь можно делать" aria-label="Что здесь можно делать">?</button>
           <button id="btn-sound" class="icon" title="Музыка и звуки" aria-label="Музыка и звуки"></button>
         </div>
+        <div id="time-offset" class="small" hidden></div>
         <div id="accuracy-note" class="small" hidden>Дата далеко от сегодняшней: положения планет и астероидов приблизительные</div>
         <div class="transport-sub">
           <span id="rate-label" class="secondary">Как в жизни</span>
@@ -59,6 +60,7 @@
         <section>
           <input id="search" type="search" placeholder="Найти астероид: Апофис, Bennu, 433" autocomplete="off" />
           <div id="search-results"></div>
+          <label class="range share-top">Сколько объектов показывать <b id="rng-share-v">100 %</b> <input type="range" id="rng-share" min="25" max="100" step="5" value="100" /><span class="hint">сначала прячутся самые тусклые</span></label>
         </section>
 
         <section>
@@ -111,7 +113,6 @@
           <label><input type="checkbox" id="chk-orbits" checked />Орбиты планет</label>
           <label><input type="checkbox" id="chk-grid" />Сетка расстояний</label>
           <label><input type="checkbox" id="chk-sky" checked />Звёздное небо</label>
-          <label class="range">Сколько показывать <b id="rng-share-v">100 %</b> <input type="range" id="rng-share" min="25" max="100" step="5" value="100" /><span class="hint">сначала прячутся самые тусклые</span></label>
           <label class="range">Размер точек <input type="range" id="rng-size" min="0.5" max="2.5" step="0.1" value="1" /></label>
         </details>
 

@@ -1359,6 +1359,28 @@ async function main(): Promise<void> {
     state.reverse = !state.reverse;
     updateTimeUi();
   });
+  // the model's clock often leaves the present (scenarios, missions, approaches, fast playback):
+  // say so plainly and light up "Сейчас"
+  let offsetShown = "";
+  function showTimeOffset(jd: number): void {
+    const diff = jd - jdFromDate(new Date()); // days
+    const live = Math.abs(diff) < 2 / 1440;
+    let text = "";
+    if (!live) {
+      const a = Math.abs(diff);
+      const span = a >= 365.25 * 2 ? `${(a / 365.25).toLocaleString("ru-RU", { maximumFractionDigits: 1 })} г.`
+        : a >= 2 ? `${Math.round(a).toLocaleString("ru-RU")} дн.`
+        : a >= 2 / 24 ? `${Math.round(a * 24)} ч`
+        : `${Math.round(a * 1440)} мин`;
+      text = `Это не сейчас: модель на ${span} ${diff > 0 ? "впереди" : "в прошлом"}. «Сейчас» вернёт в настоящее`;
+    }
+    if (text === offsetShown) return;
+    offsetShown = text;
+    const el = $("#time-offset");
+    el.hidden = live;
+    el.textContent = text;
+    $("#btn-now").classList.toggle("attn", !live);
+  }
   $("#btn-now").addEventListener("click", () => {
     state.jd = jdFromDate(new Date());
     state.reverse = false;
@@ -2358,6 +2380,7 @@ async function main(): Promise<void> {
     }
     updateTrail(jd, state.playing ? state.rate : 0);
     $("#accuracy-note").hidden = jd > JD_GOOD_FROM && jd < JD_GOOD_TO;
+    showTimeOffset(jd);
     controls.update();
     updateViewShift();
     sky.position.copy(camera.position);
