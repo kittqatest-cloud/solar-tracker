@@ -17,6 +17,8 @@ import {
 } from "./missions";
 import { loadModel, ModelViewer, MODEL_FILES } from "./modelViewer";
 import { DEBRIS_ORIGIN, type Omm, satPosition, SatelliteCloud, type SatSource } from "./satellites";
+import { type CaptureMethod, CleanupMission, type CleanupFrame, DERELICT_INFO, METHODS } from "./cleanup";
+import { DERELICTS_FALLBACK } from "./derelictsFallback";
 import {
   AU_KM, dateFromJd, diameterFromH, distance, jdFromDate, K_GAUSS, LD_AU, orbitPath, periodDays,
   positionFromE, solveKepler, type Vec3,
@@ -481,6 +483,7 @@ async function main(): Promise<void> {
   // satellites and debris around Earth (loaded after the start)
   let sats: { cloud: SatelliteCloud; origins: string[] } | null = null;
   const satGroupOn = [true, true, true, true]; // Starlink, other active, stations, debris
+  let derelicts: Omm[] = DERELICTS_FALLBACK; // big dead objects for the clean-up mission
   void loadDebris().then((raw) => {
     if (!raw) return;
     const sources: SatSource[] = [];
@@ -490,6 +493,8 @@ async function main(): Promise<void> {
     add(raw.active, (o) => (o.OBJECT_NAME.startsWith("STARLINK") ? 0 : 1), "active");
     add(raw.stations, (o) => (/ISS \(ZARYA\)|TIANHE/.test(o.OBJECT_NAME) ? 2 : 1), "stations");
     for (const key of ["debris_fy1c", "debris_iridium", "debris_cosmos"]) add(raw[key], () => 3, key);
+    const fresh = (raw.derelicts ?? []) as Omm[];
+    if (fresh.length) derelicts = DERELICTS_FALLBACK.map((f) => fresh.find((o) => o.NORAD_CAT_ID === f.NORAD_CAT_ID) ?? f);
     if (!sources.length) return;
     const cloud = new SatelliteCloud(sources);
     scene.add(cloud.points);
@@ -509,6 +514,14 @@ async function main(): Promise<void> {
   function updateSatFilter(): void {
     if (!sats) return;
     (sats.cloud.material.uniforms.uOn.value as THREE.Vector4).set(...(satGroupOn.map((x) => (x ? 1 : 0)) as [number, number, number, number]));
+  }
+
+  const _wp = new THREE.Vector3();
+  /** Distance (AU) from a point to the centre of the closest planet or the Moon. */
+  function nearestWorldDist(p: THREE.Vector3): number {
+    let best = p.distanceTo(moonMesh.getWorldPosition(_wp));
+    for (const b of planetBody.values()) best = Math.min(best, p.distanceTo(b.group.position));
+    return best;
   }
 
   function craftModel(key: string, group: THREE.Group, modelId: string): { holder: THREE.Group; size: number } | null {
@@ -2008,13 +2021,14 @@ async function main(): Promise<void> {
   // ---------- missions ----------
 
   type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris";
-  const missionState = { hubble: "sm1", hubbleDone: new Set<string>(), landing: "" as string, defendTarget: 0, probes: 5, years: 10, comp: false };
+  const missionState = { cleanTarget: 27386, cleanMethod: "arms" as CaptureMethod, hubble: "sm1", hubbleDone: new Set<string>(), landing: "" as string, defendTarget: 0, probes: 5, years: 10, comp: false };
   const defendTargets = data.impacts.filter((o) => data.info.pdes.includes(o.des) && o.vis.length && (o.mass || o.diameter)).slice(0, 10);
   // start with a mid-size threat (100-400 m): big ones need too many probes for a first try
   missionState.defendTarget = Math.max(0, defendTargets.findIndex((o) => (o.diameter ?? 0) >= 0.1 && (o.diameter ?? 0) <= 0.4));
 
   function openMission(kind: MissionKind): void {
     stopPlayback();
+    stopCleanup();
     select(null);
     card.hidden = false;
     closeMobilePanel();
@@ -2026,6 +2040,13 @@ async function main(): Promise<void> {
   }
 
   let satLayerOn = true;
+  let focusOn = localStorage.getItem("focusOn") !== "0";
+  const focusChk = $<HTMLInputElement>("#chk-focus");
+  focusChk.checked = focusOn;
+  focusChk.addEventListener("change", () => {
+    focusOn = focusChk.checked;
+    localStorage.setItem("focusOn", focusOn ? "1" : "0");
+  });
   $<HTMLInputElement>("#chk-sats").addEventListener("change", (e) => {
     satLayerOn = (e.target as HTMLInputElement).checked;
   });
@@ -2043,8 +2064,86 @@ async function main(): Promise<void> {
     if (!sats) html += `<div class="note">Данные о спутниках ещё не загрузились или сегодня недоступны (CelesTrak).</div>`;
     html += `<div class="note danger"><b>Синдром Кесслера.</b> Если обломков станет слишком много, каждое столкновение будет порождать новые, и цепная реакция сделает некоторые орбиты непригодными на десятилетия.</div>`;
     html += `<p class="secondary small">Две катастрофы на карте: в 2007 году Китай сбил ракетой свой метеоспутник «Фэнъюнь-1C»; в 2009 году американский Iridium 33 столкнулся с отработавшим «Космосом-2251». МКС несколько раз в год уклоняется от обломков. Данные: NORAD через CelesTrak.</p>`;
-    html += `<div class="actions"><button data-debris="show">Показать вокруг Земли</button><button data-debris="iss" class="ghost">Найти МКС</button></div>`;
+    html += `<div class="actions"><button data-debris="show" class="ghost">Показать вокруг Земли</button><button data-debris="iss" class="ghost">Найти МКС</button></div>`;
+    // the game part: catch a real dead object and bring it down
+    const removed = Number(localStorage.getItem("removedTonnes") ?? 0);
+    html += `<h2 style="margin-top:18px">Убери мусор с орбиты</h2>`;
+    html += `<p>Выбери настоящий «мёртвый» объект и способ, которым уборщик его поймает. Он догонит цель по её настоящей орбите, схватит и утащит вниз, в атмосферу, где оба сгорят.</p>`;
+    html += `<div class="m-field"><label>Цель</label><div class="chip-row">${derelicts.map((o) => {
+      const inf = DERELICT_INFO[o.NORAD_CAT_ID];
+      return `<button data-clean-target="${o.NORAD_CAT_ID}" class="${o.NORAD_CAT_ID === missionState.cleanTarget ? "on" : ""}">${escapeHtml(inf.name)}</button>`;
+    }).join("")}</div></div>`;
+    const ti = DERELICT_INFO[missionState.cleanTarget];
+    const to = derelicts.find((o) => o.NORAD_CAT_ID === missionState.cleanTarget)!;
+    const altKm = Math.round(Math.cbrt(398600.4418 / ((to.MEAN_MOTION * 2 * Math.PI) / 86400) ** 2) - 6378);
+    html += `<p class="small">${escapeHtml(ti.story)}<br><span class="secondary">${nf(1).format(ti.massT)} т · ${escapeHtml(ti.size)} · высота около ${altKm} км</span></p>`;
+    html += `<div class="m-field"><label>Чем ловить</label><div class="chip-row">${(Object.keys(METHODS) as CaptureMethod[]).map((k) =>
+      `<button data-clean-method="${k}" class="${k === missionState.cleanMethod ? "on" : ""}">${METHODS[k].name}</button>`).join("")}</div></div>`;
+    html += `<p class="small">${escapeHtml(METHODS[missionState.cleanMethod].story)}</p>`;
+    html += `<div class="actions"><button data-clean="go">Запустить уборщика</button></div>`;
+    if (removed > 0) html += `<p class="secondary small">Ты уже убрал с орбиты ${nf(1).format(removed)} т мусора.</p>`;
     cardBody.innerHTML = html;
+  }
+
+  // ---------- the clean-up mission ----------
+  let cleanup: CleanupMission | null = null;
+  let cleanupFrame: CleanupFrame | null = null;
+  let cleanupCardAt = 0;
+  let cleanupFinished = false;
+  let cleanupWant = 0;
+  let cleanupQuat: THREE.Quaternion | null = null;
+
+  function launchCleanup(): void {
+    stopCleanup();
+    stopPlayback();
+    select(null);
+    const omm = derelicts.find((o) => o.NORAD_CAT_ID === missionState.cleanTarget)!;
+    state.playing = false;
+    state.follow = null;
+    state.flight = null;
+    state.jd = jdFromDate(new Date());
+    cleanup = new CleanupMission(omm, missionState.cleanMethod, state.jd,
+      (jd) => toV3(earthPos(jd)), (v, out) => toV3(v, out), glowTex);
+    scene.add(cleanup.group);
+    state.jd = cleanup.jd;
+    cleanupFinished = false;
+    cleanupWant = 0;
+    cleanupQuat = null;
+    const f = cleanup.step(0);
+    controls.target.copy(f.look);
+    camera.position.copy(f.look).addScaledVector(f.viewDir, f.dist);
+    cleanupFrame = f;
+    updateTimeUi();
+    renderCleanupCard(f);
+  }
+
+  function stopCleanup(): void {
+    if (!cleanup) return;
+    cleanup.dispose();
+    cleanup = null;
+    cleanupFrame = null;
+  }
+
+  function renderCleanupCard(f: CleanupFrame): void {
+    if (!cleanup) return;
+    const inf = cleanup.info;
+    let html = `<div class="kind">Миссия · Убери мусор</div><h2>${escapeHtml(inf.name)} · ${METHODS[cleanup.method].name.toLowerCase()}</h2>`;
+    html += `<div class="pb-bar"><div style="width:${(f.progress * 100).toFixed(1)}%"></div></div>`;
+    html += `<p>${escapeHtml(f.text)}</p>`;
+    if (f.phase === "done") {
+      if (cleanup.works) {
+        html += `<div class="m-result ok">Убрано с орбиты: <b>${nf(1).format(inf.massT)} т</b>. Этот объект больше никогда ни во что не врежется.</div>`;
+        html += `<p class="small">В жизни такая миссия занимает месяцы: запуск, неделями сближение, осмотр с нескольких метров, захват и торможение. Первая настоящая уборка — ClearSpace-1 — готовится к концу 2020-х.</p>`;
+      } else {
+        html += `<div class="m-result bad">Магнит не сработал: у старого мусора нет стыковочной пластины. Поэтому новые спутники уже начинают делать с такими пластинами — чтобы потом их было легко убрать.</div>`;
+      }
+      html += `<div class="actions"><button data-mission="debris">Ещё одну цель</button><button data-clean="close" class="ghost">Закрыть</button></div>`;
+    } else {
+      html += `<div class="secondary small">Высота ${Math.round(f.altKm)} км${f.phase === "approach" ? ` · до цели ${f.sepM >= 1000 ? `${nf(1).format(f.sepM / 1000)} км` : `${Math.round(f.sepM)} м`}` : ""}. Модели в реальном размере.</div>`;
+      html += `<div class="actions"><button data-clean="close" class="ghost">Прервать</button></div>`;
+    }
+    cardBody.innerHTML = html;
+    card.hidden = false;
   }
 
   function defendPrediction(): Deflection & { o: ImpactObject } {
@@ -2198,6 +2297,13 @@ async function main(): Promise<void> {
       satGroupOn[Number(satg.dataset.satg)] = satg.checked;
       updateSatFilter();
     }
+    const ct = pick("[data-clean-target]");
+    if (ct) { missionState.cleanTarget = Number(ct.dataset.cleanTarget); renderDebris(); }
+    const cm = pick("[data-clean-method]");
+    if (cm) { missionState.cleanMethod = cm.dataset.cleanMethod as CaptureMethod; renderDebris(); }
+    const cl = pick("[data-clean]");
+    if (cl?.dataset.clean === "go") launchCleanup();
+    if (cl?.dataset.clean === "close") { stopCleanup(); card.hidden = true; }
     const deb = pick("[data-debris]");
     if (deb?.dataset.debris === "show") {
       state.jd = jdFromDate(new Date()); // satellites are known only near today
@@ -2281,6 +2387,20 @@ async function main(): Promise<void> {
     const dt = Math.min(0.25, (now - last) / 1000);
     last = now;
     if (playback) stepPlayback(dt, now);
+    if (cleanup) {
+      cleanupFrame = cleanup.step(dt);
+      state.jd = cleanup.jd;
+      if (now - cleanupCardAt > 250 || (cleanupFrame.phase === "done" && !cleanupFinished)) {
+        cleanupCardAt = now;
+        if (cleanupFrame.phase === "done" && !cleanupFinished) {
+          cleanupFinished = true;
+          if (cleanup.works) {
+            localStorage.setItem("removedTonnes", String(Number(localStorage.getItem("removedTonnes") ?? 0) + cleanup.info.massT));
+          }
+        }
+        renderCleanupCard(cleanupFrame);
+      }
+    }
     if (state.playing && (!playback || playback.phase === "done")) {
       state.jd += state.rate * dt * (state.reverse ? -1 : 1);
       if (state.jd < JD_MIN || state.jd > JD_MAX) {
@@ -2305,15 +2425,26 @@ async function main(): Promise<void> {
     {
       const cd = camera.position.length();
       const fade = (k: number, lo: number, hi = 1) => Math.min(hi, Math.max(lo, k / cd));
-      cloud.material.uniforms.uAlpha.value = fade(2.5, 0.05);
+      // focus: close to the followed object, the background dots step back
+      let focus = 0;
+      if (focusOn && state.follow) {
+        const vd = viewDistance(state.follow);
+        focus = Math.min(1, Math.max(0, (6 * vd - camera.position.distanceTo(controls.target)) / (4 * vd)));
+      }
+      if (focusOn && cleanup) focus = 1;
+      const keep = 1 - 0.92 * focus;
+      cloud.material.uniforms.uAlpha.value = fade(2.5, 0.05) * keep;
       cloud.material.uniforms.uSizeScale.value = Number($<HTMLInputElement>("#rng-size").value) * fade(6, 0.55);
       if (far.belt) {
-        far.belt.material.uniforms.uAlpha.value = fade(far.beltFull ? 0.6 : 1.6, 0.015, 0.9);
+        far.belt.material.uniforms.uAlpha.value = fade(far.beltFull ? 0.6 : 1.6, 0.015, 0.9) * keep;
         far.belt.material.uniforms.uSizeScale.value = (far.beltFull ? 0.45 : 0.6) * fade(5, 0.5);
       }
-      if (far.outer) far.outer.material.uniforms.uAlpha.value = fade(12, 0.4);
-      (beltDust.material as THREE.ShaderMaterial).uniforms.uOpacity.value = 0.22 * fade(3, 0.12);
-      (kuiperDust.material as THREE.ShaderMaterial).uniforms.uOpacity.value = 0.18 * fade(80, 0.25);
+      if (far.outer) far.outer.material.uniforms.uAlpha.value = fade(12, 0.4) * keep;
+      (beltDust.material as THREE.ShaderMaterial).uniforms.uOpacity.value = 0.22 * fade(3, 0.12) * keep;
+      (kuiperDust.material as THREE.ShaderMaterial).uniforms.uOpacity.value = 0.18 * fade(80, 0.25) * keep;
+      // satellites too, when the focus is a spacecraft or the clean-up (not Earth itself)
+      const craftFocus = cleanup || (state.follow && ["orb", "craft", "mcraft"].includes(state.follow.kind));
+      if (sats && craftFocus && focus > 0.5) sats.cloud.points.visible = false;
     }
     const yearsFromJ2000 = (jd - 2_451_545) / 365.25;
     beltDust.rotation.y = (yearsFromJ2000 / 4.6) * Math.PI * 2;
@@ -2380,6 +2511,18 @@ async function main(): Promise<void> {
         }
       }
     }
+    if (cleanup && cleanupFrame && !state.follow) {
+      // the camera rides along: the user's angle and zoom stay, scaled as the suggested distance changes
+      const off = camera.position.clone().sub(controls.target);
+      // turn with the orbit, so the Earth stays under the pair as they circle it
+      if (cleanupQuat) off.applyQuaternion(cleanupFrame.frame.clone().multiply(cleanupQuat.clone().invert()));
+      cleanupQuat = cleanupFrame.frame;
+      const want = cleanupFrame.dist;
+      const newLen = off.length() * (cleanupWant > 0 ? want / cleanupWant : 1);
+      cleanupWant = want;
+      controls.target.copy(cleanupFrame.look);
+      camera.position.copy(cleanupFrame.look).addScaledVector(off.normalize(), newLen);
+    }
     updateTrail(jd, state.playing ? state.rate : 0);
     $("#accuracy-note").hidden = jd > JD_GOOD_FROM && jd < JD_GOOD_TO;
     showTimeOffset(jd);
@@ -2419,19 +2562,33 @@ async function main(): Promise<void> {
       const d = camera.position.distanceTo(b.group.position);
       // only the spacecraft the camera follows gets its (enlarged) model, so it never hides a planet
       const near = d < 0.004 && sameSel(state.follow, b.sel);
+      // crewed stations also show a small model whenever the camera is near Earth (< 30,000 km),
+      // enlarged at most to 400 km so it never covers the planet
+      const station = !near && (mid === "iss" || mid === "tiangong") && d < 2e-4;
       const key = `${mid}@${JSON.stringify(b.sel)}`;
-      const mdl = near ? craftModel(key, b.group, mid) : (craftModels.get(key) ?? null);
+      const mdl = near || station ? craftModel(key, b.group, mid) : (craftModels.get(key) ?? null);
       if (mdl && mdl !== "loading") {
-        mdl.holder.visible = near;
+        mdl.holder.visible = near || station;
+        if (station) {
+          const realSize = (REAL_SIZE_M[mid] ?? 20) / AU_KM;
+          const shown = Math.min(Math.max(realSize, d * 0.03), 400 / AU_KM);
+          mdl.holder.scale.setScalar(shown / mdl.size);
+          b.marker.visible = false;
+        }
         if (near) {
           const realSize = (REAL_SIZE_M[mid] ?? 20) / AU_KM;
-          const shown = enlargedSize(realSize, d, 0.45, 0.0004, 0.004);
+          // never bigger than 8% of the distance to the nearest planet or the Moon:
+          // an enlarged Hubble must not dwarf the Earth it circles
+          const cap = 0.08 * nearestWorldDist(b.group.position);
+          const shown = Math.min(enlargedSize(realSize, d, 0.45, 0.0004, 0.004), Math.max(realSize, cap));
           mdl.holder.visible = shown > 0;
           mdl.holder.scale.setScalar(Math.max(shown, 1e-12) / mdl.size);
           if (shown > realSize * 2 && sameSel(state.follow, b.sel)) {
             state.exaggerated = `модель увеличена в ${nf(0).format(shown / realSize)} раз, иначе её не видно`;
           }
-          if (shown > 0) {
+          // a model only a few pixels big (often on the dark night side) keeps its marker and label
+          const px = (shown / d) * (h / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+          if (shown > 0 && px > 24) {
             b.marker.visible = false;
             b.label.visible = false;
             modelShown = true;

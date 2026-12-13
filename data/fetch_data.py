@@ -327,6 +327,8 @@ DEBRIS_GROUPS = [
 ]
 
 
+DERELICTS = [27386, 33500, 22220]
+
 OMM_KEYS = ["OBJECT_NAME", "OBJECT_ID", "EPOCH", "MEAN_MOTION", "ECCENTRICITY", "INCLINATION", "RA_OF_ASC_NODE",
             "ARG_OF_PERICENTER", "MEAN_ANOMALY", "EPHEMERIS_TYPE", "CLASSIFICATION_TYPE", "NORAD_CAT_ID",
             "ELEMENT_SET_NO", "REV_AT_EPOCH", "BSTAR", "MEAN_MOTION_DOT", "MEAN_MOTION_DDOT"]
@@ -348,6 +350,16 @@ def fetch_debris() -> dict:
             continue
         out[key] = [{k: o[k] for k in OMM_KEYS if k in o} for o in data]
         print(f"  {key}: {len(out[key])}")
+    # big dead objects for the debris-removal mission: Envisat, the H-IIA stage that ADRAS-J inspected,
+    # and a Zenit-2 (SL-16) upper stage
+    out["derelicts"] = []
+    for cat in DERELICTS:
+        try:
+            data = get_json(CELESTRAK, {"CATNR": cat, "FORMAT": "json"})
+            out["derelicts"] += [{k: o[k] for k in OMM_KEYS if k in o} for o in data]
+        except Exception as exc:  # noqa: BLE001 - the app falls back to a stored snapshot
+            print(f"  derelict {cat}: skipped ({exc})")
+    print(f"  derelicts: {len(out['derelicts'])}")
     return out
 
 
