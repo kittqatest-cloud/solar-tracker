@@ -296,6 +296,8 @@ export function showIntro(root: HTMLElement, hooks: IntroHooks = {}): Promise<In
       return el;
     });
     const textEl = wrap.querySelector<HTMLElement>(".intro-text")!;
+    const actionsEl = wrap.querySelector<HTMLElement>(".intro-actions")!;
+    actionsEl.style.pointerEvents = "none";
     textEl.style.opacity = "0";
     const tmp = new THREE.Vector3();
     const look = new THREE.Vector3();
@@ -347,7 +349,10 @@ export function showIntro(root: HTMLElement, hooks: IntroHooks = {}): Promise<In
       window.setTimeout(() => gateEl.remove(), 900);
     };
     skipEl.style.opacity = "0";
-    gateEl.addEventListener("pointerdown", (e) => { e.stopPropagation(); openGate(); });
+    // on a phone the tap that opens the gate is followed by a click at the same spot, which used to
+    // land on the still-invisible "Начать симуляцию" under it and skip the whole show
+    gateEl.addEventListener("pointerdown", (e) => { e.preventDefault(); e.stopPropagation(); openGate(); });
+    gateEl.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); });
     const loop = (realNow: number) => {
       if (!gateOpen) {
         // before the first tap: only the logo on black; the singularity appears with the tap
@@ -411,6 +416,8 @@ export function showIntro(root: HTMLElement, hooks: IntroHooks = {}): Promise<In
         group.rotation.y = -rt / 45; // a slow turn
       }
       textEl.style.opacity = leaving ? "0" : String(Math.max(0, Math.min(1, (op - 0.75) / 0.2)));
+      // the buttons answer only once they can be seen
+      actionsEl.style.pointerEvents = !leaving && op > 0.9 ? "auto" : "none";
       skipEl.style.opacity = leaving || op > 0.7 ? "0" : "1";
       here.style.opacity = leaving ? "0" : String(Math.max(0, Math.min(1, (op - 0.85) / 0.15)));
       if (leaving) {
