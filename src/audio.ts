@@ -239,4 +239,29 @@ export class SpaceAudio {
       h.stop(t + 4.6);
     }
   }
+
+  private engine: GainNode | null = null;
+  private engineTone: BiquadFilterNode | null = null;
+  /** Steady engine or gas noise, 0..1; call every frame, 0 to stop. */
+  rumble(level: number): void {
+    if (!this.ctx || !this.master) return;
+    if (!this.engine) {
+      if (level <= 0) return;
+      const n = this.ctx.sampleRate * 2, buf = this.ctx.createBuffer(1, n, this.ctx.sampleRate), d = buf.getChannelData(0);
+      let b = 0;
+      for (let i = 0; i < n; i++) d[i] = b = b * 0.97 + (Math.random() * 2 - 1) * 0.16;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      this.engineTone = this.ctx.createBiquadFilter();
+      this.engineTone.type = "lowpass";
+      this.engine = this.ctx.createGain();
+      this.engine.gain.value = 0;
+      src.connect(this.engineTone).connect(this.engine).connect(this.master);
+      src.start();
+    }
+    const t = this.ctx.currentTime;
+    this.engine.gain.setTargetAtTime(this.enabled ? level * 0.5 : 0, t, 0.08);
+    this.engineTone!.frequency.setTargetAtTime(120 + 420 * level, t, 0.1);
+  }
 }

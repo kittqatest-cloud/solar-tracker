@@ -22,6 +22,8 @@ import { framingBox } from "./modelKit";
 import { DEBRIS_ORIGIN, type Omm, satPosition, SatelliteCloud, type SatSource } from "./satellites";
 import { type CaptureMethod, CleanupMission, type CleanupFrame, DERELICT_INFO, METHODS } from "./cleanup";
 import { DERELICTS_FALLBACK } from "./derelictsFallback";
+import { MoonLanding, SITES } from "./moonLanding";
+import type { Game, GameHost } from "./stage";
 import {
   AU_KM, dateFromJd, diameterFromH, distance, jdFromDate, K_GAUSS, LD_AU, orbitPath, periodDays,
   positionFromE, solveKepler, type Vec3,
@@ -2157,7 +2159,7 @@ async function main(): Promise<void> {
   // ---------- missions ----------
 
   type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris";
-  const missionState = { cleanTarget: 27386, cleanMethod: "arms" as CaptureMethod, hubble: "sm1", hubbleDone: new Set<string>(), landing: "" as string, defendTarget: 0, probes: 5, years: 10, comp: false };
+  const missionState = { moonManual: false, cleanTarget: 27386, cleanMethod: "arms" as CaptureMethod, hubble: "sm1", hubbleDone: new Set<string>(), landing: "" as string, defendTarget: 0, probes: 5, years: 10, comp: false };
   const defendTargets = data.impacts.filter((o) => data.info.pdes.includes(o.des) && o.vis.length && (o.mass || o.diameter)).slice(0, 10);
   // start with a mid-size threat (100-400 m): big ones need too many probes for a first try
   missionState.defendTarget = Math.max(0, defendTargets.findIndex((o) => (o.diameter ?? 0) >= 0.1 && (o.diameter ?? 0) <= 0.4));
@@ -2219,6 +2221,46 @@ async function main(): Promise<void> {
     html += `<p class="secondary small">Две катастрофы на карте: в 2007 году Китай сбил ракетой свой метеоспутник «Фэнъюнь-1C»; в 2009 году американский Iridium 33 столкнулся с отработавшим «Космосом-2251». МКС несколько раз в год уклоняется от обломков. Данные: NORAD через CelesTrak.</p>`;
     html += `<div class="actions"><button data-debris="show" class="ghost">Показать вокруг Земли</button><button data-debris="iss" class="ghost">Найти МКС</button></div>`;
     cardBody.innerHTML = html;
+  }
+
+  // ---------- hands-on missions: they take the whole screen while they run ----------
+  let game: Game | null = null;
+  function play(make: (host: GameHost) => Game, back: () => void): void {
+    endGame();
+    stopCleanup();
+    stopPlayback();
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.classList.add("in-game");
+    game = make({
+      renderer, env: (craftEnv ??= studioEnvironment(renderer)), root: document.body,
+      rumble: (x) => audio.rumble(x), thud: (x) => audio.impact(x),
+      exit: () => { endGame(); back(); },
+    });
+    fitGame();
+  }
+  function endGame(): void {
+    if (!game) return;
+    game.dispose();
+    game = null;
+    audio.rumble(0);
+    document.body.classList.remove("in-game");
+  }
+  function fitGame(): void {
+    if (!game) return;
+    const a = window.innerWidth / window.innerHeight;
+    game.camera.aspect = a;
+    game.camera.fov = a < 1 ? 62 : 50; // upright phones need a taller view
+    game.camera.updateProjectionMatrix();
+  }
+  window.addEventListener("resize", fitGame);
+
+  function launchMoon(): void {
+    const site = SITES.find((x) => x.id === missionState.landing) ?? SITES[0];
+    play((host) => new MoonLanding(host, site, missionState.moonManual, (speed) => {
+      const best = Number(localStorage.getItem("moonBest") ?? 99);
+      if (speed < best) localStorage.setItem("moonBest", String(Math.max(0.1, speed)));
+    }, launchMoon), () => openMission("moon"));
   }
 
   // ---------- the clean-up mission ----------
@@ -2363,13 +2405,21 @@ async function main(): Promise<void> {
 
   function renderMoon(): void {
     const sel = MOON_LANDINGS.find((l) => l.id === missionState.landing);
-    let html = `<div class="kind">Миссия · Высадки на Луну</div><h2>${sel ? escapeHtml(sel.name) : "Где садились на Луну"}</h2>`;
+    const site = SITES.find((x) => x.id === missionState.landing);
+    let html = `<div class="kind">Миссия · Высадка на Луну</div><h2>${sel ? escapeHtml(sel.name) : "Посади корабль на Луну"}</h2>`;
     if (sel) {
       html += `<div class="secondary small">${escapeHtml(sel.who)} · ${escapeHtml(sel.date)}${sel.crew ? ` · ${escapeHtml(sel.crew)}` : ""}</div><p>${escapeHtml(sel.text)}</p>`;
       if (sel.farSide) html += `<div class="note">Это обратная сторона Луны — с Земли её никогда не видно, связь шла через спутник-ретранслятор.</div>`;
     } else {
-      html += `<p>Жёлтые точки на Луне — места посадок. Выбери миссию, и камера покажет это место.</p>`;
+      html += `<p>Последние 150 метров спуска — на тебе. Лунное притяжение в шесть раз слабее земного, воздуха нет, топлива на полторы минуты. Выбери место.</p>`;
     }
+    html += `<div class="chip-row">${SITES.map((x) => `<button data-landing="${x.id}" class="${x.id === missionState.landing ? "on" : ""}">${escapeHtml(x.name.split(" · ")[0].replace("Аполлон-", "Аполлон "))}</button>`).join("")}</div>`;
+    if (!sel || site) {
+      html += `<div class="chip-row"><button data-moon-mode="0" class="${missionState.moonManual ? "" : "on"}">С компьютером</button><button data-moon-mode="1" class="${missionState.moonManual ? "on" : ""}">Как Армстронг</button></div>`;
+      html += `<p class="secondary small">${missionState.moonManual ? "Джойстик наклоняет корабль: он разгоняется в сторону наклона, и тормозить нужно самому." : "Джойстик задаёт, куда лететь, а компьютер сам держит корабль ровно."}</p>`;
+      html += `<div class="actions"><button data-moon-go="1">Начать посадку</button></div>`;
+    }
+    html += `<h3 class="sec">Где уже садились</h3>`;
     html += MOON_LANDINGS.map((l) => `<div class="land-row ${l.id === missionState.landing ? "on" : ""}" data-landing="${l.id}"><div class="lr-main">${escapeHtml(l.name)}<div class="lr-sub">${escapeHtml(l.who)} · ${escapeHtml(l.date)}</div></div></div>`).join("");
     html += `<p class="secondary small">Люди ходили по Луне только в 1969–1972 годах — 12 человек на «Аполлонах». Программа NASA Artemis готовит возвращение людей к южному полюсу Луны.</p>`;
     cardBody.innerHTML = html;
@@ -2448,6 +2498,9 @@ async function main(): Promise<void> {
       select(sel);
       flyTo(sel);
     }
+    const mm = pick("[data-moon-mode]");
+    if (mm) { missionState.moonManual = mm.dataset.moonMode === "1"; renderMoon(); }
+    if (pick("[data-moon-go]")) launchMoon();
     const land = pick("[data-landing]");
     if (land) flyToLanding(MOON_LANDINGS.find((l) => l.id === land.dataset.landing)!);
     const satg = pick("[data-satg]") as HTMLInputElement | null;
@@ -2545,6 +2598,12 @@ async function main(): Promise<void> {
     const wall = (now - last) / 1000;
     const dt = Math.min(0.25, wall);
     last = now;
+    if (game) { // a mission has the screen; the Solar System waits
+      game.step(Math.min(dt, 0.05), now);
+      renderer.render(game.scene, game.camera);
+      requestAnimationFrame(frame);
+      return;
+    }
     if (playback) stepPlayback(dt, now);
     if (cleanup) {
       cleanupFrame = cleanup.step(dt);
@@ -2827,7 +2886,7 @@ async function main(): Promise<void> {
         select(sel);
         flyTo(sel);
       },
-      __view: { camera, controls, state },
+      __view: { camera, controls, state, game: () => game },
     });
   }
   openTab(compactLayout.matches ? null : (sessionStorage.getItem(TAB_KEY) ?? "places") || null);

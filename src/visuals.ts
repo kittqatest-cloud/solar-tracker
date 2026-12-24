@@ -9,7 +9,7 @@ const TEX = `${import.meta.env.BASE_URL}textures/`;
 const loader = new THREE.TextureLoader();
 const OBLIQUITY = 23.4392911 * (Math.PI / 180);
 
-function tex(file: string): THREE.Texture {
+export function tex(file: string): THREE.Texture {
   const t = loader.load(TEX + file);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
@@ -597,10 +597,10 @@ export function createSky(stars: number[][]): THREE.Mesh {
 }
 
 /** Irregular asteroid shape: displaced icosphere, elongated, with crater dimples. */
-export function rockGeometry(seed: number): THREE.BufferGeometry {
+export function rockGeometry(seed: number, detail = 6): THREE.BufferGeometry {
   const rand = mulberry32(seed * 7919 + 13);
   // merge the icosphere's per-face vertices so normals are smooth, not faceted
-  const ico = new THREE.IcosahedronGeometry(1, 6);
+  const ico = new THREE.IcosahedronGeometry(1, detail);
   ico.deleteAttribute("normal");
   ico.deleteAttribute("uv");
   const geo = mergeVertices(ico);
