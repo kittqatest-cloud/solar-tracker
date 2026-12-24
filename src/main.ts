@@ -1454,7 +1454,7 @@ async function main(): Promise<void> {
   }
 
   $("#credits").innerHTML = `Орбиты: MPC · физ. данные: NASA JPL SBDB · сближения и риск: NASA CNEOS · телескопы: JPL Horizons ·
-    текстуры и 3D-модели: NASA (Blue Marble, LRO, NASA 3D Resources, SVS Tycho). Меркурий, Уран, Солнце и кольца Сатурна нарисованы программно.
+    текстуры и 3D-модели: NASA (Blue Marble, LRO, GIBS, NASA 3D Resources, SVS Tycho). Снимки Хаббла: NASA, ESA, STScI. Меркурий, Уран, Солнце и кольца Сатурна нарисованы программно.
     Ориентация осей планет: IAU WGCCRE. Положения считаются в реальном времени по орбитам; вдали от сегодняшней даты точность снижается.`;
 
   // ---------- time controls ----------
