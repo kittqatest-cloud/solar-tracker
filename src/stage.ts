@@ -3,7 +3,7 @@
 // instead of the Solar System view.
 import * as THREE from "three";
 import { fbm3, mulberry32 } from "./noise";
-import { rockGeometry } from "./visuals";
+import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 export interface Game {
   readonly scene: THREE.Scene;
@@ -133,7 +133,7 @@ export class GameUi {
   }
 
   /** The closing card; `actions` are its buttons, the first one is the main choice. */
-  finish(html: string, actions: [string, () => void][]): void {
+  finish(html: string, actions: [string, () => void][]): HTMLElement {
     this.msg.classList.remove("on");
     for (const c of [".g-left", ".g-right"]) this.el.querySelector<HTMLElement>(c)!.hidden = true;
     const card = this.el.querySelector<HTMLElement>(".g-card")!;
@@ -146,6 +146,12 @@ export class GameUi {
       b.addEventListener("click", fn);
       card.querySelector(".actions")!.appendChild(b);
     });
+    return card;
+  }
+  /** Put the card away and give the controls back. */
+  reopen(): void {
+    for (const c of [".g-left", ".g-right"]) this.el.querySelector<HTMLElement>(c)!.hidden = false;
+    this.el.querySelector<HTMLElement>(".g-card")!.hidden = true;
   }
 
   dispose(): void {
@@ -172,6 +178,32 @@ export interface GroundSpec {
   worldRadius: number; // the horizon drops away accordingly, m
   /** Strength of the small bumps and pits. */
   rough: number;
+}
+
+/** An angular boulder: a ball cut by random planes, its edges a little worn. */
+export function boulderGeometry(seed: number, detail = 3): THREE.BufferGeometry {
+  const rnd = mulberry32(seed * 977 + 5);
+  const ico = new THREE.IcosahedronGeometry(1, detail);
+  ico.deleteAttribute("normal");
+  ico.deleteAttribute("uv");
+  const geo = mergeVertices(ico), pos = geo.attributes.position as THREE.BufferAttribute;
+  const cuts = Array.from({ length: 15 }, () => {
+    const u = rnd() * 2 - 1, a = rnd() * 6.283, q = Math.sqrt(1 - u * u);
+    return { n: new THREE.Vector3(q * Math.cos(a), u, q * Math.sin(a)), d: 0.62 + rnd() * 0.3 };
+  });
+  const sx = 1 + rnd() * 0.25, sy = 0.68 + rnd() * 0.22, v = new THREE.Vector3();
+  for (let k = 0; k < pos.count; k++) {
+    v.fromBufferAttribute(pos, k).normalize();
+    let r = 1;
+    for (const c of cuts) {
+      const q = v.dot(c.n);
+      if (q > 0.05) r = Math.min(r, c.d / q);
+    }
+    r *= 1 + 0.16 * (fbm3(v.x * 2.4 + seed, v.y * 2.4, v.z * 2.4, 3, seed) - 0.5);
+    pos.setXYZ(k, v.x * r * sx, v.y * r * sy, v.z * r);
+  }
+  geo.computeVertexNormals();
+  return geo;
 }
 
 const detailGlsl = /* glsl */ `
@@ -261,8 +293,8 @@ export class Ground {
 
     // boulders
     const M4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-    const kinds = [11, 27, 43].map((s) => rockGeometry(s, 2));
-    const rockMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(spec.color).multiplyScalar(1.12), roughness: 1, metalness: 0 });
+    const kinds = [11, 27, 43, 58, 64].map((s) => boulderGeometry(s, touch ? 2 : 3));
+    const rockMat = this.material(1.12, 0.55);
     const lists: THREE.Matrix4[][] = kinds.map(() => []);
     const put = (x: number, z: number, r: number) => {
       if ((spec.clear ?? []).some(([a, b, c]) => Math.hypot(a - x, b - z) < c + r)) return;
@@ -277,6 +309,11 @@ export class Ground {
       const a = rnd() * 6.283, d = r * (0.5 + 1.3 * Math.sqrt(rnd()));
       put(x + Math.cos(a) * d, z + Math.sin(a) * d, size() * 1.5);
     }
+    // past the detailed part they are only seen from afar
+    if (!spec.mountains) for (let k = 0; k < spec.boulders * 0.4; k++) {
+      const a = rnd() * 6.283, d = half * (1.35 + 0.9 * rnd()), r = size() * 1.6;
+      lists[k % kinds.length].push(M4.compose(new THREE.Vector3(Math.cos(a) * d, r * 0.3 - drop(d), Math.sin(a) * d), q.setFromEuler(e.set(0, rnd() * 6, 0)), new THREE.Vector3(r, r * 0.8, r)).clone());
+    }
     kinds.forEach((g, i) => {
       const im = new THREE.InstancedMesh(g, rockMat, lists[i].length);
       lists[i].forEach((m, k) => im.setMatrixAt(k, m));
@@ -285,17 +322,17 @@ export class Ground {
     });
   }
 
-  private material(): THREE.MeshStandardMaterial {
-    const m = new THREE.MeshStandardMaterial({ color: this.spec.color, roughness: 1, metalness: 0 });
+  private material(tint = 1, rough = 1): THREE.MeshStandardMaterial {
+    const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(this.spec.color).multiplyScalar(tint), roughness: 1, metalness: 0 });
     m.onBeforeCompile = (sh) => {
-      sh.uniforms.uRough = { value: this.spec.rough };
-      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vW;").replace("#include <project_vertex>", "#include <project_vertex>\nvW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+      sh.uniforms.uRough = { value: this.spec.rough * rough };
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vW;").replace("#include <project_vertex>", "#include <project_vertex>\nvec4 wp = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\nwp = instanceMatrix * wp;\n#endif\nvW = (modelMatrix * wp).xyz;");
       sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>\nvarying vec3 vW; uniform float uRough;${detailGlsl}`)
         .replace("#include <color_fragment>", `#include <color_fragment>
   { float t = gn(vW.xz * 0.012) * 0.5 + gn(vW.xz * 0.05 + 7.0) * 0.3 + gn(vW.xz * 1.7) * 0.2; diffuseColor.rgb *= 0.78 + 0.44 * t; }`)
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
   { float px = max(length(dFdx(vW)), length(dFdy(vW))), e = clamp(px * 0.7, 0.02, 1.5);
-    float a = ground(vW.xz, px), bx = ground(vW.xz + vec2(e, 0.0), px), bz = ground(vW.xz + vec2(0.0, e), px);
+    vec2 g = vW.xz + vW.y * vec2(0.83, 0.61); float a = ground(g, px), bx = ground(g + vec2(e, 0.0), px), bz = ground(g + vec2(0.0, e), px);
     normal = normalize(normal - mat3(viewMatrix) * vec3(bx - a, 0.0, bz - a) / e * uRough); }`);
     };
     return m;
@@ -360,7 +397,7 @@ export function daylight(scene: THREE.Scene, dir: THREE.Vector3, span: number, s
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.bias = -0.0006;
-  sun.shadow.normalBias = 0.12;
+  sun.shadow.normalBias = 0.002 * span;
   const c = sun.shadow.camera;
   c.left = c.bottom = -span;
   c.right = c.top = span;
@@ -375,7 +412,7 @@ export function daylight(scene: THREE.Scene, dir: THREE.Vector3, span: number, s
       c.right = c.top = size;
       c.far = size * 14;
       c.updateProjectionMatrix();
-      sun.shadow.normalBias = 0.12 * (size / span);
+      sun.shadow.normalBias = 0.002 * size;
     }
     sun.position.copy(at).addScaledVector(dir, size * 7);
     sun.target.position.copy(at);

@@ -23,6 +23,7 @@ import { DEBRIS_ORIGIN, type Omm, satPosition, SatelliteCloud, type SatSource } 
 import { type CaptureMethod, CleanupMission, type CleanupFrame, DERELICT_INFO, METHODS } from "./cleanup";
 import { DERELICTS_FALLBACK } from "./derelictsFallback";
 import { MoonLanding, SITES } from "./moonLanding";
+import { AsteroidSample, ROCKS } from "./asteroidSample";
 import type { Game, GameHost } from "./stage";
 import {
   AU_KM, dateFromJd, diameterFromH, distance, jdFromDate, K_GAUSS, LD_AU, orbitPath, periodDays,
@@ -2159,7 +2160,7 @@ async function main(): Promise<void> {
   // ---------- missions ----------
 
   type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris";
-  const missionState = { moonManual: false, cleanTarget: 27386, cleanMethod: "arms" as CaptureMethod, hubble: "sm1", hubbleDone: new Set<string>(), landing: "" as string, defendTarget: 0, probes: 5, years: 10, comp: false };
+  const missionState = { moonManual: false, rock: "bennu", cleanTarget: 27386, cleanMethod: "arms" as CaptureMethod, hubble: "sm1", hubbleDone: new Set<string>(), landing: "" as string, defendTarget: 0, probes: 5, years: 10, comp: false };
   const defendTargets = data.impacts.filter((o) => data.info.pdes.includes(o.des) && o.vis.length && (o.mass || o.diameter)).slice(0, 10);
   // start with a mid-size threat (100-400 m): big ones need too many probes for a first try
   missionState.defendTarget = Math.max(0, defendTargets.findIndex((o) => (o.diameter ?? 0) >= 0.1 && (o.diameter ?? 0) <= 0.4));
@@ -2261,6 +2262,13 @@ async function main(): Promise<void> {
       const best = Number(localStorage.getItem("moonBest") ?? 99);
       if (speed < best) localStorage.setItem("moonBest", String(Math.max(0.1, speed)));
     }, launchMoon), () => openMission("moon"));
+  }
+
+  function launchSample(): void {
+    const rock = ROCKS.find((x) => x.id === missionState.rock) ?? ROCKS[0];
+    play((host) => new AsteroidSample(host, rock, (g) => {
+      if (g > Number(localStorage.getItem("sampleGrams") ?? 0)) localStorage.setItem("sampleGrams", String(g));
+    }, launchSample), () => openMission("mining"));
   }
 
   // ---------- the clean-up mission ----------
@@ -2437,7 +2445,12 @@ async function main(): Promise<void> {
   function renderMining(): void {
     const counts: Record<string, number> = { C: 0, S: 0, X: 0, V: 0 };
     (data.info.spec ?? []).forEach((sp) => { const g = compGroup(sp); if (g) counts[g]++; });
-    let html = `<div class="kind">Миссия · Полезные ископаемые</div><h2>Из чего сделаны астероиды</h2>`;
+    const rock = ROCKS.find((x) => x.id === missionState.rock) ?? ROCKS[0];
+    let html = `<div class="kind">Миссия · Грунт с астероида</div><h2>Привези образец домой</h2>`;
+    html += `<p>Притяжения на астероиде почти нет, сесть нельзя: коснись его рукой на секунды, пусти газ и улетай с камешками.</p>`;
+    html += `<div class="chip-row">${ROCKS.map((x) => `<button data-rock="${x.id}" class="${x.id === rock.id ? "on" : ""}">${x.name}</button>`).join("")}</div>`;
+    html += `<p class="secondary small">${rock.about} ${rock.real}</p><div class="actions"><button data-rock-go="1">Лететь за грунтом</button></div>`;
+    html += `<h3 class="sec">Из чего сделаны астероиды</h3>`;
     html += `<p>Состав узнают по цвету отражённого света — спектру. У ${nf(0).format(Object.values(counts).reduce((a, b) => a + b, 0))} околоземных астероидов он измерен:</p>`;
     html += (Object.keys(COMPOSITION) as (keyof typeof COMPOSITION)[]).map((g) => {
       const c = COMPOSITION[g];
@@ -2445,7 +2458,7 @@ async function main(): Promise<void> {
       return `<div class="comp-row"><span class="dot" style="--c:${col}"></span><div><b>${c.name}</b> · ${counts[g]} шт.<div class="secondary small">${c.text}</div></div></div>`;
     }).join("");
     html += `<div class="actions"><button data-mining="toggle">${missionState.comp ? "Вернуть обычные цвета" : "Раскрасить астероиды по составу"}</button></div>`;
-    html += `<h3 class="sec" style="margin-top:14px">Миссии за грунтом</h3>`;
+    html += `<h3 class="sec">Кто уже летал за грунтом</h3>`;
     html += SAMPLE_MISSIONS.map((m) => `<div class="land-row" ${m.pdes ? `data-sample="${m.pdes}"` : ""}><div class="lr-main">${escapeHtml(m.name)} → ${escapeHtml(m.target)}<div class="lr-sub">${escapeHtml(m.text)}</div></div></div>`).join("");
     html += `<p class="secondary small">Добывать что-то на астероидах пока никто не умеет: это задача будущего. Самое ценное рядом с Землёй — вода для топлива и металлы.</p>`;
     cardBody.innerHTML = html;
@@ -2501,6 +2514,9 @@ async function main(): Promise<void> {
     const mm = pick("[data-moon-mode]");
     if (mm) { missionState.moonManual = mm.dataset.moonMode === "1"; renderMoon(); }
     if (pick("[data-moon-go]")) launchMoon();
+    const rk = pick("[data-rock]");
+    if (rk) { missionState.rock = rk.dataset.rock!; renderMining(); }
+    if (pick("[data-rock-go]")) launchSample();
     const land = pick("[data-landing]");
     if (land) flyToLanding(MOON_LANDINGS.find((l) => l.id === land.dataset.landing)!);
     const satg = pick("[data-satg]") as HTMLInputElement | null;

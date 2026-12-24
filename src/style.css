@@ -431,6 +431,17 @@ body:has(#card:not([hidden])) #scalebar { margin-right: 356px; }
   .g-right { right: calc(16px + var(--sar)); }
 }
 
+.corridor { position: relative; height: 34px; margin: 18px 0 6px; border-radius: 8px; background: linear-gradient(90deg, #35507e, #22324f 38%, #22324f 62%, #a8452c); }
+.corridor .ok { position: absolute; left: 38%; width: 24%; top: 0; bottom: 0; background: var(--ok); opacity: 0.75; }
+.corridor b { position: absolute; top: -6px; bottom: -6px; width: 4px; margin-left: -2px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 2px #0008; }
+.corridor-names { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--secondary); margin-bottom: 14px; }
+.bars { display: grid; gap: 7px; margin: 14px 0; }
+.bars div { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+.bars span { width: 92px; color: var(--secondary); flex: none; }
+.bars i { height: 12px; border-radius: 3px; background: var(--accent, #7db8ff); }
+.bars div:first-child i { background: var(--sun); }
+.bars b { white-space: nowrap; }
+
 /* ---------- start screen ---------- */
 #intro { position: fixed; inset: 0; z-index: 60; background: #000; transition: opacity 0.2s; }
 #intro canvas { position: absolute; inset: 0; display: block; }
