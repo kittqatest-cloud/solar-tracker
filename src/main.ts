@@ -275,6 +275,8 @@ async function main(): Promise<void> {
   grid.visible = false;
   scene.add(grid);
 
+  // phones and touch tablets: sections along the bottom, sheets instead of side panels (see style.css)
+  const compactLayout = window.matchMedia("(max-width: 900px), (pointer: coarse) and (max-width: 1400px)");
   const bodies: Body[] = [];
   const planetVisuals = new Map<string, PlanetVisual>();
 
@@ -1183,17 +1185,6 @@ async function main(): Promise<void> {
     });
   });
   phaBox.addEventListener("change", updateFilter);
-  // legend checkboxes mirror the layer switches in "Что показывать", both ways
-  document.querySelectorAll<HTMLInputElement>("#legend input[data-mirror]").forEach((box) => {
-    const target = document.querySelector<HTMLInputElement>(`#panel ${box.dataset.mirror}`);
-    if (!target) { box.disabled = true; return; }
-    box.checked = target.checked;
-    box.addEventListener("change", () => {
-      target.checked = box.checked;
-      target.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    target.addEventListener("change", () => { box.checked = target.checked; });
-  });
   document.querySelectorAll<HTMLInputElement>("input[data-far]").forEach((box) => box.addEventListener("change", () => {
     farOn[box.dataset.far!] = box.checked;
     applyFarFilter();
@@ -1225,14 +1216,7 @@ async function main(): Promise<void> {
   $<HTMLInputElement>("#chk-ast").addEventListener("change", (e) => {
     cloud.points.visible = (e.target as HTMLInputElement).checked;
   });
-  const legend = $("#legend");
-  if (window.innerWidth > 800) legend.classList.add("open");
-  const syncLegend = () => ($("#legend-toggle").textContent = legend.classList.contains("open") ? "Скрыть легенду" : "Что за точки?");
-  syncLegend();
-  $("#legend-toggle").addEventListener("click", () => {
-    legend.classList.toggle("open");
-    syncLegend();
-  });
+  $("#legend-open").addEventListener("click", () => openTab("layers"));
   $<HTMLInputElement>("#chk-orbits").addEventListener("change", (e) => {
     orbitGroup.visible = (e.target as HTMLInputElement).checked;
   });
@@ -1271,11 +1255,44 @@ async function main(): Promise<void> {
   updateDataAge();
   setInterval(updateDataAge, 60_000);
 
-  function closeMobilePanel(): void {
-    if (window.matchMedia("(max-width: 800px), (pointer: coarse) and (max-width: 1400px)").matches) {
-      $("#panel").classList.remove("open");
-      $("#panel-toggle").textContent = "Меню";
+  // ---------- sections: a dock on the left (or at the bottom on phones) opens one panel ----------
+
+  const panel = $("#panel");
+  const TAB_KEY = "tab";
+  function openTab(id: string | null): void {
+    panel.hidden = !id;
+    document.body.classList.toggle("tab-open", !!id);
+    document.querySelectorAll<HTMLButtonElement>("#dock [data-tab]").forEach((b) => {
+      const on = b.dataset.tab === id;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-expanded", String(on));
+      if (on) $("#panel-title").textContent = b.textContent!.trim();
+    });
+    if (id) {
+      panel.querySelectorAll<HTMLElement>("[data-pane]").forEach((x) => (x.hidden = x.dataset.pane !== id));
+      $("#panel-body").scrollTop = 0;
+      if (id === "missions") updateScores();
     }
+    if (!compactLayout.matches) sessionStorage.setItem(TAB_KEY, id ?? "");
+  }
+  document.querySelectorAll<HTMLButtonElement>("#dock [data-tab]").forEach((b) => b.addEventListener("click", () => {
+    openTab(b.classList.contains("on") ? null : b.dataset.tab!);
+  }));
+  $("#panel-close").addEventListener("click", () => openTab(null));
+  function closeMobilePanel(): void {
+    if (compactLayout.matches) openTab(null);
+  }
+  // what has been achieved, on the mission tiles
+  function updateScores(): void {
+    const n = (k: string) => Number(localStorage.getItem(k) ?? 0);
+    const text: Record<string, string> = {
+      debris: n("removedTonnes") ? `убрано ${nf(1).format(n("removedTonnes"))} т` : "",
+      defend: n("earthSaved") ? `Земля спасена: ${n("earthSaved")}` : "",
+      moon: n("moonBest") ? `лучшая посадка: ${nf(1).format(n("moonBest"))} м/с` : "",
+      mining: n("sampleGrams") ? `привезено ${nf(0).format(n("sampleGrams"))} г` : "",
+      hubble: n("hubbleFixed") ? `починок: ${n("hubbleFixed")} из 5` : "",
+    };
+    document.querySelectorAll<HTMLElement>("[data-score]").forEach((e) => (e.textContent = text[e.dataset.score!] ?? ""));
   }
 
   document.querySelectorAll<HTMLButtonElement>("[data-goto]").forEach((b) => {
@@ -1288,10 +1305,11 @@ async function main(): Promise<void> {
         flyTo({ kind: "sun" }, regions[id]);
         return;
       }
-      if (id === "voyager1") {
-        const sel: Selection = { kind: "probe", id: "voyager1" };
-        select(sel);
-        flyTo(sel);
+      const named = bodies.find((b) => (b.sel.kind === "probe" && b.sel.id === id) || b.name === id);
+      if (named && named.sel.kind !== "planet") {
+        if (named.sel.kind === "orb") state.jd = jdFromDate(new Date()); // satellites are known only near today
+        select(named.sel);
+        flyTo(named.sel);
         return;
       }
       const sel: Selection = id === "sun" ? { kind: "sun" } : id === "moon" ? { kind: "moon" } : { kind: "planet", id };
@@ -1308,6 +1326,19 @@ async function main(): Promise<void> {
     const q = searchBox.value.trim().toLowerCase();
     results.innerHTML = "";
     if (q.length < 2) return;
+    for (const b of bodies.filter((x) => x.name.toLowerCase().includes(q) || (x.label.element.textContent ?? "").toLowerCase().includes(q)).slice(0, 4)) {
+      const btn = document.createElement("button");
+      btn.className = "is-body";
+      btn.textContent = b.name;
+      btn.addEventListener("click", () => {
+        select(b.sel);
+        flyTo(b.sel);
+        results.innerHTML = "";
+        searchBox.value = "";
+        closeMobilePanel();
+      });
+      results.appendChild(btn);
+    }
     const hits: number[] = [];
     const alias = SEARCH_ALIASES[q];
     if (alias) {
@@ -1349,11 +1380,12 @@ async function main(): Promise<void> {
       });
       results.appendChild(b);
     }
-    if (!hits.length && !farHits.length) results.innerHTML = '<div class="muted small">Ничего не найдено</div>';
+    if (!results.children.length) results.innerHTML = '<div class="muted small">Ничего не найдено</div>';
   });
 
   // close approaches
   const apList = $("#approaches");
+  const ldPos = (ld: number) => Math.min(100, Math.sqrt(ld / 20) * 100).toFixed(1); // square root: room for the closest
   const pdesIndex = new Map(data.info.pdes.map((p, k) => [p, k]));
   for (const ap of data.approaches) {
     const li = document.createElement("li");
@@ -1361,7 +1393,8 @@ async function main(): Promise<void> {
     li.className = ld < 1 ? "inside" : "";
     li.innerHTML = `<div class="ap-main"><div class="ap-name">${escapeHtml(ap.name)}</div>
       <div class="ap-sub">${fmtLocal(ap.jd)} · ${sizeText(ap.diameter, ap.h, true)} · ${nf(1).format(ap.vRel)} км/с</div></div>
-      <div class="ap-ld"><b>${nf(1).format(ld)}</b><span>LD</span></div>`;
+      <div class="ap-ld"><b>${nf(1).format(ld)}</b><span>до Луны</span></div>
+      <div class="ap-scale" aria-hidden="true"><i class="moon" style="left:${ldPos(1)}%"></i><i class="rock" style="left:${ldPos(ld)}%"></i></div>`;
     li.title = `${fmtDistance(ap.dist)}${ld < 1 ? " — ближе, чем Луна" : ""}`;
     li.addEventListener("click", () => {
       state.jd = ap.jd - 0.5;
@@ -1419,10 +1452,6 @@ async function main(): Promise<void> {
   $("#credits").innerHTML = `Орбиты: MPC · физ. данные: NASA JPL SBDB · сближения и риск: NASA CNEOS · телескопы: JPL Horizons ·
     текстуры и 3D-модели: NASA (Blue Marble, LRO, NASA 3D Resources, SVS Tycho). Меркурий, Уран, Солнце и кольца Сатурна нарисованы программно.
     Ориентация осей планет: IAU WGCCRE. Положения считаются в реальном времени по орбитам; вдали от сегодняшней даты точность снижается.`;
-  $("#panel-toggle").addEventListener("click", () => {
-    const open = $("#panel").classList.toggle("open");
-    $("#panel-toggle").textContent = open ? "Скрыть меню" : "Меню";
-  });
 
   // ---------- time controls ----------
 
@@ -1441,10 +1470,16 @@ async function main(): Promise<void> {
       ? '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M4 3h3v10H4zM9 3h3v10H9z" fill="currentColor"/></svg>'
       : '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>';
     revBtn.classList.toggle("active", state.reverse);
-    const opt = speedSel.selectedOptions[0]?.textContent ?? "";
-    $("#rate-label").textContent = state.playing ? `${state.reverse ? "Назад во времени: " : ""}${opt.toLowerCase()}` : "Пауза";
+    $("#clock").classList.toggle("paused", !state.playing);
   }
   speedSel.addEventListener("change", () => setSpeed(Number(speedSel.value)));
+  const stepSpeed = (d: number) => {
+    const i = Math.min(speedSel.options.length - 1, Math.max(0, speedSel.selectedIndex + d));
+    setSpeed(Number(speedSel.options[i].value));
+  };
+  $("#btn-slower").addEventListener("click", () => stepSpeed(-1));
+  $("#btn-faster").addEventListener("click", () => stepSpeed(1));
+  $("#inp-date").addEventListener("click", (e) => (e.currentTarget as HTMLInputElement).showPicker?.());
   playBtn.addEventListener("click", () => {
     state.playing = !state.playing;
     updateTimeUi();
@@ -1466,7 +1501,7 @@ async function main(): Promise<void> {
         : a >= 2 ? `${Math.round(a).toLocaleString("ru-RU")} дн.`
         : a >= 2 / 24 ? `${Math.round(a * 24)} ч`
         : `${Math.round(a * 1440)} мин`;
-      text = `Это не сейчас: модель на ${span} ${diff > 0 ? "впереди" : "в прошлом"}. «Сейчас» вернёт в настоящее`;
+      text = diff > 0 ? `на ${span} вперёд` : `на ${span} назад`;
     }
     if (text === offsetShown) return;
     offsetShown = text;
@@ -1601,20 +1636,24 @@ async function main(): Promise<void> {
   // Panels cover parts of the canvas; shift the projection so the screen centre of the
   // scene lands in the middle of what is still visible (eased, so opening a card glides).
   const viewShift = { x: 0, y: 0 };
-  const compactLayout = window.matchMedia("(max-width: 800px), (pointer: coarse) and (max-width: 1400px)");
   function updateViewShift(): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    // the compact layout (phones and touch tablets, see style.css) keeps the menu behind a button
-    const mobile = compactLayout.matches;
     let left = 0, right = w, top = 0, bottom = h;
-    const panelBody = $("#panel-body");
-    if (!mobile) left = $("#panel").getBoundingClientRect().right;
-    else {
-      top = $("#clock").getBoundingClientRect().bottom;
-      if ($("#panel").classList.contains("open")) bottom = Math.min(bottom, panelBody.getBoundingClientRect().top);
+    const dockBox = $("#dock").getBoundingClientRect(), clockBox = $("#clock").getBoundingClientRect();
+    if (compactLayout.matches) {
+      top = clockBox.bottom;
+      bottom = dockBox.top;
+    } else {
+      left = dockBox.right;
+      bottom = clockBox.top;
     }
-    if (!card.hidden) {
+    if (!panel.hidden) {
+      const r = panel.getBoundingClientRect();
+      if (r.right > w - 20) bottom = Math.min(bottom, r.top); // a sheet across the screen
+      else left = r.right;
+    }
+    if (!card.hidden && card.getClientRects().length) {
       const r = card.getBoundingClientRect();
       // a sheet across the bottom takes height; a card on the right takes width
       if (r.left < 20 && r.right > w - 20) bottom = Math.min(bottom, r.top);
@@ -1746,7 +1785,6 @@ async function main(): Promise<void> {
     renderScenarioCard();
     card.hidden = false;
     updateTimeUi();
-    $("#rate-label").textContent = params.real ? "Реальное падение" : "Сценарий удара";
   }
 
   function stopPlayback(): void {
@@ -2041,7 +2079,6 @@ async function main(): Promise<void> {
     localStorage.setItem("helpSeen", "1");
   };
   $("#help-open").addEventListener("click", openHelp);
-  $("#help-open-2").addEventListener("click", openHelp);
   $("#help-close").addEventListener("click", closeHelp);
   $("#help-done").addEventListener("click", closeHelp);
   // a tap on the dimmed backdrop closes it too
@@ -2365,14 +2402,14 @@ async function main(): Promise<void> {
   }
 
   // the on-screen legend follows the colour mode
-  const legendBody = $("#legend-body");
-  const orbitLegend = legendBody.innerHTML;
   const compLegend = `<div class="lg-title">Цвет точки — состав астероида</div>${(Object.keys(COMPOSITION) as (keyof typeof COMPOSITION)[]).map((g) =>
     `<div class="lg-row"><span class="dot" style="--c:rgb(${COMPOSITION[g].color.map((x) => Math.round(x * 255)).join(",")})"></span>${COMPOSITION[g].name}</div>`).join("")}
     <div class="lg-row"><span class="dot" style="--c:#383838"></span>Состав не измерен</div>
     <div class="lg-row"><span class="dot star"></span>Звёзды · мелкие белые, не двигаются</div>`;
   function syncLegendMode(): void {
-    legendBody.innerHTML = missionState.comp ? compLegend : orbitLegend;
+    $("#legend-body").innerHTML = missionState.comp ? compLegend : "";
+    $("#legend").hidden = !missionState.comp;
+    $("#legend-open").hidden = missionState.comp;
   }
 
   document.querySelectorAll<HTMLButtonElement>("#panel [data-mission]").forEach((b) => b.addEventListener("click", () => openMission(b.dataset.mission as MissionKind)));
@@ -2505,7 +2542,8 @@ async function main(): Promise<void> {
   let hudTimer = 0;
 
   function frame(now: number): void {
-    const dt = Math.min(0.25, (now - last) / 1000);
+    const wall = (now - last) / 1000;
+    const dt = Math.min(0.25, wall);
     last = now;
     if (playback) stepPlayback(dt, now);
     if (cleanup) {
@@ -2523,7 +2561,8 @@ async function main(): Promise<void> {
       }
     }
     if (state.playing && (!playback || playback.phase === "done")) {
-      state.jd += state.rate * dt * (state.reverse ? -1 : 1);
+      // at real-life speed keep up with the wall clock even over slow frames and a sleeping tab
+      state.jd += state.rate * (state.rate < 2 / 86400 ? wall : dt) * (state.reverse ? -1 : 1);
       if (state.jd < JD_MIN || state.jd > JD_MAX) {
         state.jd = Math.min(JD_MAX, Math.max(JD_MIN, state.jd));
         state.playing = false;
@@ -2791,6 +2830,7 @@ async function main(): Promise<void> {
       __view: { camera, controls, state },
     });
   }
+  openTab(compactLayout.matches ? null : (sessionStorage.getItem(TAB_KEY) ?? "places") || null);
   $("#loading").remove();
   requestAnimationFrame(frame);
 }
