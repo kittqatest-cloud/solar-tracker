@@ -34,3 +34,4 @@ images and drawings.
 `public/textures/galaxy.jpg`: "The best Milky Way map by Gaia", ESA/Gaia/DPAC, Stefan Payne-Wardenaar, CC BY-SA 3.0 IGO
 (https://www.esa.int/ESA_Multimedia/Images/2025/01/The_best_Milky_Way_map_by_Gaia).
 Scaled, with saturation and contrast raised by `data/prepare_galaxy.py`; the derived file keeps the same licence.
+- lm.glb (Apollo Lunar Module), astronaut.glb, osirisrex.glb: NASA 3D Resources, public domain, compressed

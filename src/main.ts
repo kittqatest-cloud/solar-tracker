@@ -24,6 +24,7 @@ import { type CaptureMethod, CleanupMission, type CleanupFrame, DERELICT_INFO, M
 import { DERELICTS_FALLBACK } from "./derelictsFallback";
 import { MoonLanding, SITES } from "./moonLanding";
 import { AsteroidSample, ROCKS } from "./asteroidSample";
+import { HubbleRepair } from "./hubbleRepair";
 import type { Game, GameHost } from "./stage";
 import {
   AU_KM, dateFromJd, diameterFromH, distance, jdFromDate, K_GAUSS, LD_AU, orbitPath, periodDays,
@@ -1818,6 +1819,7 @@ async function main(): Promise<void> {
     return `${nf(1).format(Math.abs(ll[0]))}° ${ll[0] >= 0 ? "с. ш." : "ю. ш."}, ${nf(1).format(Math.abs(ll[1]))}° ${ll[1] >= 0 ? "в. д." : "з. д."}`;
   }
 
+  let savedRun: unknown = null;
   function renderDefendResult(): void {
     const p = playback!;
     const d = p.params.deflect!;
@@ -1827,6 +1829,11 @@ async function main(): Promise<void> {
     if (!done) {
       html += `<div class="m-result">Летим к дате удара… <span class="secondary">Сдвиг к этому моменту: ${fmtKm(d.missKm)}</span></div>`;
     } else if (d.saved) {
+      if (savedRun !== p) { // the card is drawn many times, the Earth is saved once
+        savedRun = p;
+        localStorage.setItem("earthSaved", String(Number(localStorage.getItem("earthSaved") ?? 0) + 1));
+        updateScores();
+      }
       html += `<div class="m-result ok"><div class="big-num">Земля спасена!</div>Астероид прошёл в ${fmtKm(d.missKm)} от центра Земли — дальше, чем ${fmtKm(d.captureKm)}, на которых её притяжение затянуло бы его.</div>`;
     } else {
       html += `<div class="m-result bad"><div class="big-num">Не хватило</div>Сдвиг ${fmtKm(d.missKm)}, а нужно больше ${fmtKm(d.captureKm)}: притяжение Земли всё равно затянуло астероид. Отправь больше зондов или начни раньше.</div>`;
@@ -2160,7 +2167,7 @@ async function main(): Promise<void> {
   // ---------- missions ----------
 
   type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris";
-  const missionState = { moonManual: false, rock: "bennu", cleanTarget: 27386, cleanMethod: "arms" as CaptureMethod, hubble: "sm1", hubbleDone: new Set<string>(), landing: "" as string, defendTarget: 0, probes: 5, years: 10, comp: false };
+  const missionState = { moonManual: false, rock: "bennu", cleanTarget: 27386, cleanMethod: "arms" as CaptureMethod, hubble: "sm1", hubbleDone: new Set<string>(JSON.parse(localStorage.getItem("hubbleMissions") ?? "[]") as string[]), landing: "" as string, defendTarget: 0, probes: 5, years: 10, comp: false };
   const defendTargets = data.impacts.filter((o) => data.info.pdes.includes(o.des) && o.vis.length && (o.mass || o.diameter)).slice(0, 10);
   // start with a mid-size threat (100-400 m): big ones need too many probes for a first try
   missionState.defendTarget = Math.max(0, defendTargets.findIndex((o) => (o.diameter ?? 0) >= 0.1 && (o.diameter ?? 0) <= 0.4));
@@ -2243,9 +2250,19 @@ async function main(): Promise<void> {
   function endGame(): void {
     if (!game) return;
     game.dispose();
+    game.scene.traverse((o) => { // give the graphics memory back; shared models simply upload again
+      if (o instanceof THREE.DirectionalLight) o.shadow.dispose();
+      if (!(o instanceof THREE.Mesh || o instanceof THREE.Points || o instanceof THREE.Line)) return;
+      o.geometry.dispose();
+      for (const m of [o.material].flat() as THREE.Material[]) {
+        if (m instanceof THREE.ShaderMaterial) for (const u of Object.values(m.uniforms)) if (u.value instanceof THREE.Texture) u.value.dispose();
+        m.dispose();
+      }
+    });
     game = null;
     audio.rumble(0);
     document.body.classList.remove("in-game");
+    updateScores();
   }
   function fitGame(): void {
     if (!game) return;
@@ -2269,6 +2286,15 @@ async function main(): Promise<void> {
     play((host) => new AsteroidSample(host, rock, (g) => {
       if (g > Number(localStorage.getItem("sampleGrams") ?? 0)) localStorage.setItem("sampleGrams", String(g));
     }, launchSample), () => openMission("mining"));
+  }
+
+  function launchHubble(): void {
+    const id = missionState.hubble;
+    play((host) => new HubbleRepair(host, id, () => {
+      missionState.hubbleDone.add(id);
+      localStorage.setItem("hubbleMissions", JSON.stringify([...missionState.hubbleDone]));
+      localStorage.setItem("hubbleFixed", String(missionState.hubbleDone.size));
+    }, launchHubble), () => openMission("hubble"));
   }
 
   // ---------- the clean-up mission ----------
@@ -2398,16 +2424,11 @@ async function main(): Promise<void> {
     let html = `<div class="kind">Миссия · Ремонт Хаббла</div><h2>${escapeHtml(m.name)}</h2>`;
     html += `<div class="chip-row">${HUBBLE_MISSIONS.map((x, i) => `<button data-hm="${x.id}" class="${x.id === m.id ? "on" : ""}">${i === 2 ? "3A" : i === 3 ? "3B" : i < 2 ? i + 1 : 4}</button>`).join("")}</div>`;
     html += `<div class="secondary small">${escapeHtml(m.flight)} · ${escapeHtml(m.dates)}</div><p>${escapeHtml(m.story)}</p>`;
-    html += `<div class="secondary small" style="margin-bottom:6px">Выполни задачи выхода в открытый космос — нажимай по очереди:</div>`;
-    const doneCount = m.tasks.filter((_, i) => missionState.hubbleDone.has(`${m.id}:${i}`)).length;
-    html += m.tasks.map((t, i) => {
-      const done = missionState.hubbleDone.has(`${m.id}:${i}`);
-      return `<div class="task ${done ? "done" : ""}" data-task="${i}"><span class="box">${done ? "✓" : ""}</span><span>${escapeHtml(t)}</span></div>`;
-    }).join("");
-    html += doneCount === m.tasks.length
-      ? `<div class="m-result ok"><div class="big-num">Миссия выполнена!</div>Хаббл снова в строю. Всего у него было пять таких ремонтов — больше ни один телескоп не чинили в космосе.</div>`
-      : `<div class="secondary small">Выполнено ${doneCount} из ${m.tasks.length}</div>`;
-    html += `<div class="actions"><button data-hubble="model">Рассмотреть Хаббл в 3D</button><button data-hubble="fly" class="ghost">Где он сейчас</button></div>`;
+    const fixed = missionState.hubbleDone.has(m.id);
+    if (fixed) html += `<div class="m-result ok">Этот ремонт ты уже сделал. Всего починок: ${missionState.hubbleDone.size} из 5.</div>`;
+    html += `<div class="actions"><button data-hubble="go">${fixed ? "Повторить ремонт" : "Выйти в космос"}</button></div>`;
+    html += `<ul class="jobs">${m.tasks.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`;
+    html += `<div class="actions"><button data-hubble="model" class="ghost">Рассмотреть в 3D</button><button data-hubble="fly" class="ghost">Где он сейчас</button></div>`;
     cardBody.innerHTML = html;
   }
 
@@ -2494,13 +2515,8 @@ async function main(): Promise<void> {
     if (mission) openMission(mission.dataset.mission as MissionKind);
     const hm = pick("[data-hm]");
     if (hm) { missionState.hubble = hm.dataset.hm!; renderHubble(); }
-    const task = pick("[data-task]");
-    if (task) {
-      const key = `${missionState.hubble}:${task.dataset.task}`;
-      if (missionState.hubbleDone.has(key)) missionState.hubbleDone.delete(key); else missionState.hubbleDone.add(key);
-      renderHubble();
-    }
     const hb = pick("[data-hubble]");
+    if (hb?.dataset.hubble === "go") launchHubble();
     if (hb?.dataset.hubble === "model") {
       $("#mo-title").textContent = "Хаббл (Hubble)";
       $("#model-overlay").hidden = false;

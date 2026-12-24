@@ -345,7 +345,8 @@ body:has(#card:not([hidden])) #scalebar { margin-right: 356px; }
   .ck-date { font-size: 12px; }
   .transport { grid-column: 1 / -1; }
   .speed { flex: 1; margin: 0; }
-  .speed select { flex: 1; width: 0; padding: 0; }
+  .speed select { flex: 1; width: 0; padding: 0; font-size: 13.5px; }
+  #btn-now { padding-inline: 10px; }
   #btn-now:not(.attn) { display: none; } /* it appears when there is somewhere to return from */
   #btn-sound { position: static; grid-row: 1; grid-column: 2; }
   .ck-note { display: none; }
@@ -431,6 +432,15 @@ body:has(#card:not([hidden])) #scalebar { margin-right: 356px; }
   .g-right { right: calc(16px + var(--sar)); }
 }
 
+.g-photo { display: block; width: 100%; max-height: 38dvh; object-fit: contain; border-radius: 10px; background: #000; margin: 4px 0 12px; }
+.jobs { margin: 6px 0 14px; padding-left: 18px; display: grid; gap: 5px; }
+.wrench { position: absolute; left: 50%; top: 50%; width: 190px; height: 190px; margin: -95px; pointer-events: none; }
+.wrench svg { width: 100%; height: 100%; fill: none; }
+.wrench circle { stroke: rgba(13, 18, 28, 0.8); stroke-width: 11; }
+.wrench .ok { stroke: var(--ok); stroke-width: 11; }
+.wrench line { stroke: #fff; stroke-width: 4; stroke-linecap: round; }
+.wrench[data-slip="1"] line { stroke: var(--danger); }
+.wrench b { position: absolute; left: 0; right: 0; bottom: 12px; text-align: center; font: 640 26px/1 var(--figures); text-shadow: 0 1px 6px #000; }
 .corridor { position: relative; height: 34px; margin: 18px 0 6px; border-radius: 8px; background: linear-gradient(90deg, #35507e, #22324f 38%, #22324f 62%, #a8452c); }
 .corridor .ok { position: absolute; left: 38%; width: 24%; top: 0; bottom: 0; background: var(--ok); opacity: 0.75; }
 .corridor b { position: absolute; top: -6px; bottom: -6px; width: 4px; margin-left: -2px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 2px #0008; }
