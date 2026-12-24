@@ -3,6 +3,8 @@ import * as THREE from "three";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { framingBox } from "./modelKit";
 import { buildProcedural, PROCEDURAL_IDS } from "./procModels";
 
 export const MODEL_FILES: Record<string, string> = {
@@ -19,6 +21,9 @@ export const MODEL_FILES: Record<string, string> = {
   lro: "lro.glb",
   parker: "parker.glb",
   iss: "iss.glb",
+  voyager: "voyager.glb",
+  newhorizons: "newhorizons.glb",
+  clipper: "clipper.glb",
   // drawn in code (src/procModels.ts) after the real spacecraft
   ...Object.fromEntries(PROCEDURAL_IDS.map((id) => [id, `proc:${id}`])),
 };
@@ -44,6 +49,16 @@ export function loadModel(id: string): Promise<THREE.Group> {
     cache.set(id, p);
   }
   return p;
+}
+
+/** A soft studio surrounding for metal and foil to reflect; without one they render black. */
+export function studioEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+  const pm = new THREE.PMREMGenerator(renderer);
+  const room = new RoomEnvironment();
+  const t = pm.fromScene(room, 0.03).texture;
+  room.dispose();
+  pm.dispose();
+  return t;
 }
 
 export class ModelViewer {
@@ -78,11 +93,13 @@ export class ModelViewer {
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.add(new THREE.AmbientLight(0xffffff, 1.2));
-    const sun = new THREE.DirectionalLight(0xffffff, 2.5);
+    scene.environment = studioEnvironment(renderer);
+    scene.environmentIntensity = 0.75;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    const sun = new THREE.DirectionalLight(0xfff4e2, 2.6);
     sun.position.set(3, 4, 5);
     scene.add(sun);
-    const box = new THREE.Box3().setFromObject(model);
+    const box = framingBox(model);
     const size = box.getSize(new THREE.Vector3()).length();
     model.position.sub(box.getCenter(new THREE.Vector3()));
     scene.add(model);
@@ -91,7 +108,9 @@ export class ModelViewer {
     // fit the whole model: the narrower of the two view angles decides the distance
     const vHalf = (camera.fov * Math.PI) / 360;
     const hHalf = Math.atan(Math.tan(vHalf) * camera.aspect);
-    const dist = (size * 0.5) / Math.tan(Math.min(vHalf, hHalf)) * 1.05;
+    const dim = box.getSize(new THREE.Vector3());
+    const across = Math.hypot(dim.x, dim.z) / 2, elev = 0.3; // it turns, so allow for its widest side
+    const dist = Math.max((dim.y / 2) * Math.cos(elev) / Math.tan(vHalf) + across * Math.sin(elev) / Math.tan(vHalf), across / Math.tan(hHalf)) * 1.02 + across * 0.35;
     camera.position.set(0.7, 0.35, 0.9).normalize().multiplyScalar(dist);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.autoRotate = true;

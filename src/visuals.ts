@@ -2,6 +2,7 @@
 // Saturn's rings, the star sky and procedural asteroid rocks.
 import * as THREE from "three";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
+import { createEarth, type Earth } from "./earth";
 import { fbm3, mulberry32 } from "./noise";
 
 const TEX = `${import.meta.env.BASE_URL}textures/`;
@@ -11,7 +12,7 @@ const OBLIQUITY = 23.4392911 * (Math.PI / 180);
 function tex(file: string): THREE.Texture {
   const t = loader.load(TEX + file);
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
+  t.anisotropy = 8;
   return t;
 }
 
@@ -209,36 +210,6 @@ function ringTexture(inner: number, outer: number): THREE.Texture {
 
 // ---------- shaders ----------
 
-const earthVertex = /* glsl */ `
-#include <common>
-#include <logdepthbuf_pars_vertex>
-varying vec2 vUv;
-varying vec3 vNormalW;
-void main() {
-  vUv = uv;
-  vNormalW = normalize(mat3(modelMatrix) * normal);
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  #include <logdepthbuf_vertex>
-}`;
-
-const earthFragment = /* glsl */ `
-#include <common>
-#include <logdepthbuf_pars_fragment>
-uniform sampler2D uDay;
-uniform sampler2D uNight;
-uniform vec3 uSunDir;
-varying vec2 vUv;
-varying vec3 vNormalW;
-void main() {
-  #include <logdepthbuf_fragment>
-  float l = dot(normalize(vNormalW), uSunDir);
-  vec3 day = texture2D(uDay, vUv).rgb * (0.06 + 1.1 * max(l, 0.0));
-  vec3 night = texture2D(uNight, vUv).rgb * 1.6;
-  float k = smoothstep(-0.12, 0.1, l);
-  gl_FragColor = vec4(mix(night, day, k), 1.0);
-  #include <colorspace_fragment>
-}`;
-
 const glowVertex = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
@@ -316,6 +287,7 @@ interface HdEntry {
   px: number;
 }
 const hdEntries: HdEntry[] = [];
+const earths: Earth[] = [];
 let hdBusy = false;
 
 function hdFile(id: string): (done: (t: THREE.Texture) => void) => void {
@@ -339,6 +311,7 @@ const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 /** Call once a frame: loads detailed maps for bodies that fill the screen, drops far ones. */
 export function updateDetailedMaps(camera: THREE.PerspectiveCamera, viewHeight: number): void {
+  for (const e of earths) e.update(camera, viewHeight, performance.now());
   const k = viewHeight / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
   for (const e of hdEntries) {
     if (!e.mesh.geometry.boundingSphere) e.mesh.geometry.computeBoundingSphere();
@@ -398,35 +371,11 @@ export function createPlanet(id: string, radius: number): PlanetVisual {
   const extras: { update?: (sunDir: THREE.Vector3) => void } = {};
 
   if (id === "earth") {
-    const uniforms = {
-      uDay: { value: tex("earth_day.jpg") },
-      uNight: { value: tex("earth_night.jpg") },
-      uSunDir: { value: new THREE.Vector3(1, 0, 0) },
-    };
-    spin.add(new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms, vertexShader: earthVertex, fragmentShader: earthFragment })));
-    const cloudMat = new THREE.MeshStandardMaterial({ map: tex("earth_clouds.png"), transparent: true, depthWrite: false, roughness: 1 });
-    const clouds = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.008, 96, 48), cloudMat);
-    spin.add(clouds);
-    // the detailed cloud map is a grey JPEG: it serves as both colour and transparency
-    const baseClouds = cloudMat.map;
-    hdEntries.push({
-      mesh: clouds, load: hdFile("earth_clouds"), state: "idle", tex: null, px: 0,
-      apply(t) {
-        cloudMat.map = t ?? baseClouds;
-        cloudMat.alphaMap = t;
-        cloudMat.needsUpdate = true;
-      },
-    });
-    const atmo = new THREE.Mesh(
-      new THREE.SphereGeometry(radius * 1.035, 64, 32),
-      new THREE.ShaderMaterial({
-        uniforms: { uSunDir: uniforms.uSunDir, uColor: { value: new THREE.Color(0.35, 0.6, 1.0) } },
-        vertexShader: glowVertex, fragmentShader: atmosphereFragment,
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      }),
-    );
-    body.add(atmo);
-    extras.update = (sunDir) => uniforms.uSunDir.value.copy(sunDir);
+    const earth = createEarth(radius, tex);
+    earths.push(earth);
+    hdEntries.push({ mesh: earth.clouds, load: hdFile("earth_clouds"), state: "idle", tex: null, px: 0, apply: earth.setCloudMap });
+    body.add(earth.body);
+    extras.update = earth.setSun;
   } else {
     const maps: Record<string, string> = {
       venus: "venus.jpg", mars: "mars.jpg", jupiter: "jupiter.jpg", neptune: "neptune.jpg",

@@ -19,9 +19,15 @@ free to download and use under the NASA Images and Media Usage Guidelines.
 | lro.glb | Lunar Reconnaissance Orbiter (A) |
 | parker.glb | Parker Solar Probe |
 | iss.glb | International Space Station (ISS) (B) |
+| voyager.glb | Voyager 3D Model, https://science.nasa.gov/resource/voyager-3d-model/ |
+| newhorizons.glb | New Horizons 3D Model, https://science.nasa.gov/resource/new-horizons-3d-model/ |
+| clipper.glb | Europa Clipper 3D Model, https://science.nasa.gov/resource/europa-clipper-3d-model/ |
 
-Euclid, Gaia, Tiangong, Mars Express, TGO, Hope, Chandrayaan-2, Danuri, BepiColombo, JUICE, Europa Clipper,
-Lucy, Psyche, Hera and Solar Orbiter are built in code (src/procModels.ts) after published images and drawings.
+The last three are compressed for the web (Draco geometry, WebP textures up to 1024 px).
+
+Euclid, Gaia, Tiangong, Mars Express, TGO, Hope, Chandrayaan-2, Danuri, BepiColombo, JUICE, Lucy, Psyche,
+Hera, Solar Orbiter and GuaraniSat-2 are built in code (src/procModels.ts, src/modelKit.ts) after published
+images and drawings.
 
 ## Milky Way map (start screen)
 
