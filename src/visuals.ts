@@ -3,6 +3,8 @@
 import * as THREE from "three";
 import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 import { createEarth, type Earth } from "./earth";
+import { createGlobe, type Globe, type GlobeOptions, updateGlobes } from "./globe";
+import { createSunVisual } from "./sun";
 import { fbm3, mulberry32 } from "./noise";
 
 const TEX = `${import.meta.env.BASE_URL}textures/`;
@@ -97,31 +99,16 @@ function sphereNoise(img: ImageData, fn: (lat: number, lon: number, p: [number, 
   }
 }
 
-function mercuryTexture(): THREE.Texture {
-  // no NASA map in the set: cratered grey-brown surface, generated
-  const rand = mulberry32(7);
-  const craters = Array.from({ length: 260 }, () => {
-    const z = rand() * 2 - 1, a = rand() * Math.PI * 2, r = Math.sqrt(1 - z * z);
-    return { c: [r * Math.cos(a), z, r * Math.sin(a)], size: 0.015 + rand() ** 3 * 0.12 };
-  });
-  return canvasTexture(1024, 512, (img) =>
-    sphereNoise(img, (_lat, _lon, p) => {
-      let v = 0.42 + 0.35 * (fbm3(p[0] * 3, p[1] * 3, p[2] * 3, 6, 11) - 0.5) + 0.12 * (fbm3(p[0] * 14, p[1] * 14, p[2] * 14, 3, 5) - 0.5);
-      for (const k of craters) {
-        const d = Math.hypot(p[0] - k.c[0], p[1] - k.c[1], p[2] - k.c[2]) / k.size;
-        if (d < 1.25) v += d < 0.85 ? -0.09 * (1 - d) : 0.12 * (1.25 - d);
-      }
-      const c = Math.max(0, Math.min(1, v)) * 255;
-      return [c * 1.02, c * 0.97, c * 0.9];
-    }));
-}
-
 function uranusTexture(): THREE.Texture {
   return canvasTexture(512, 256, (img) =>
     sphereNoise(img, (lat, _lon, p) => {
-      const band = 0.03 * Math.sin(lat * 9) + 0.04 * (fbm3(p[0] * 2, p[1] * 18, p[2] * 2, 4, 3) - 0.5);
-      const polar = 0.06 * Math.max(0, Math.sin(lat));
-      return [(0.62 + band + polar) * 255, (0.86 + band + polar) * 255, (0.9 + band) * 255];
+      const deg = (lat * 180) / Math.PI;
+      const band = 0.022 * Math.sin(lat * 11) + 0.03 * (fbm3(p[0] * 2, p[1] * 18, p[2] * 2, 4, 3) - 0.5);
+      // the bright haze cap over the pole that faces the Sun now, with a paler collar at 45 degrees
+      const hood = 0.13 / (1 + Math.exp((46 - deg) / 4)) + 0.05 * Math.exp(-(((deg - 45) / 5) ** 2));
+      const south = -0.05 / (1 + Math.exp((deg + 40) / 8));
+      const v = band + hood + south;
+      return [(0.6 + v * 1.25) * 255, (0.83 + v) * 255, (0.87 + v * 0.8) * 255];
     }));
 }
 
@@ -175,101 +162,59 @@ function saturnTexture(file = "saturn.jpg", w = 2048, h = 1024, onReady?: (t: TH
   return t;
 }
 
-/** Saturn's rings: transmission profile from the known ring regions (km from Saturn's centre). */
-function ringTexture(inner: number, outer: number): THREE.Texture {
-  const regions: [number, number, number][] = [
-    [74_658, 92_000, 0.18], // C ring
-    [92_000, 117_580, 0.95], // B ring
-    [117_580, 122_170, 0.06], // Cassini Division
-    [122_170, 133_423, 0.62], // A ring
-    [133_423, 133_745, 0.0], // Encke Gap
-    [133_745, 136_775, 0.55], // A ring outer part
-    [140_100, 140_300, 0.5], // F ring
+/** Saturn's rings, by distance from Saturn's centre in km: opacity and colour after the Cassini scans. */
+function saturnRings(inner: number, outer: number): THREE.Texture {
+  const regions: [number, number, number, number, [number, number, number]][] = [
+    // from, to, opacity at both ends, colour
+    [66_900, 74_510, 0.0, 0.015, [120, 112, 104]], // D ring
+    [74_658, 92_000, 0.07, 0.2, [138, 126, 112]], // C ring
+    [92_000, 99_000, 0.72, 0.8, [196, 172, 138]], // B ring, inner
+    [99_000, 104_500, 0.84, 0.95, [214, 190, 152]],
+    [104_500, 110_000, 0.96, 0.98, [226, 204, 168]],
+    [110_000, 117_580, 0.95, 0.88, [222, 200, 166]],
+    [117_580, 122_170, 0.07, 0.11, [150, 138, 122]], // Cassini Division
+    [122_170, 133_423, 0.72, 0.52, [205, 188, 160]], // A ring
+    [133_745, 136_500, 0.52, 0.56, [200, 184, 160]],
+    [136_530, 136_775, 0.5, 0.5, [200, 184, 160]], // past the Keeler Gap
+    [140_100, 140_260, 0.35, 0.35, [205, 195, 180]], // F ring
   ];
-  const w = 1024;
-  const rand = mulberry32(3);
-  const ripple = Array.from({ length: w }, () => rand());
-  return canvasTexture(w, 4, (img) => {
+  const gaps: [number, number][] = [[77_870, 150], [87_491, 270], [117_800, 330], [119_950, 60]]; // Colombo, Maxwell, Huygens
+  const w = 4096;
+  return canvasTexture(w, 2, (img) => {
     for (let x = 0; x < w; x++) {
       const r = inner + ((x + 0.5) / w) * (outer - inner);
-      let a = 0;
-      for (const [r0, r1, op] of regions) if (r >= r0 && r < r1) a = op;
-      a *= 0.8 + 0.4 * ripple[x];
-      const t = (r - inner) / (outer - inner);
-      const col = [222 - 40 * t, 200 - 45 * t, 160 - 50 * t];
-      for (let y = 0; y < 4; y++) {
+      let a = 0, col: [number, number, number] = [200, 184, 160];
+      for (const [r0, r1, a0, a1, c] of regions) if (r >= r0 && r < r1) { a = a0 + ((a1 - a0) * (r - r0)) / (r1 - r0); col = c; }
+      const wave = fbm3(r / 900, 1.7, 0.3, 5, 9) - 0.5, fine = fbm3(r / 160, 4.1, 0.9, 4, 21) - 0.5;
+      const rough = r > 92_000 && r < 117_580 ? 0.55 : r < 92_000 ? 1.5 : 0.35;
+      a *= 1 + rough * (wave * 1.3 + fine);
+      for (const [at, width] of gaps) if (Math.abs(r - at) < width / 2) a *= 0.05;
+      const tone = 1 + 0.3 * wave + 0.22 * fine;
+      for (let y = 0; y < 2; y++) {
         const o = (y * w + x) * 4;
-        img.data[o] = col[0];
-        img.data[o + 1] = col[1];
-        img.data[o + 2] = col[2];
-        img.data[o + 3] = Math.min(255, a * 255);
+        for (let k = 0; k < 3; k++) img.data[o + k] = Math.min(255, col[k] * tone);
+        img.data[o + 3] = Math.max(0, Math.min(1, a)) * 255;
       }
     }
   });
 }
 
-// ---------- shaders ----------
-
-const glowVertex = /* glsl */ `
-#include <common>
-#include <logdepthbuf_pars_vertex>
-varying vec3 vNormalV;
-varying vec3 vNormalW;
-varying vec3 vViewDir;
-void main() {
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  vNormalV = normalize(normalMatrix * normal);
-  vNormalW = normalize(mat3(modelMatrix) * normal);
-  vViewDir = normalize(-mv.xyz);
-  gl_Position = projectionMatrix * mv;
-  #include <logdepthbuf_vertex>
-}`;
-
-const atmosphereFragment = /* glsl */ `
-#include <common>
-#include <logdepthbuf_pars_fragment>
-uniform vec3 uSunDir;
-uniform vec3 uColor;
-varying vec3 vNormalV;
-varying vec3 vNormalW;
-varying vec3 vViewDir;
-void main() {
-  #include <logdepthbuf_fragment>
-  float rim = pow(1.0 - max(dot(vNormalV, vViewDir), 0.0), 3.0);
-  float lit = smoothstep(-0.3, 0.4, dot(vNormalW, uSunDir));
-  gl_FragColor = vec4(uColor * rim * lit * 1.6, rim * lit);
-}`;
-
-const sunFragment = /* glsl */ `
-#include <common>
-#include <logdepthbuf_pars_fragment>
-uniform float uTime;
-varying vec3 vNormalV;
-varying vec3 vNormalW;
-varying vec3 vViewDir;
-float hash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
-float noise(vec3 p) {
-  vec3 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
-             mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
+/** The narrow dark rings of Uranus (km), drawn wider than they are so they can be seen at all. */
+function uranusRings(inner: number, outer: number): THREE.Texture {
+  const rings: [number, number, number][] = [
+    [41_837, 90, 0.2], [42_234, 90, 0.2], [42_570, 90, 0.2], [44_718, 130, 0.3], [45_661, 130, 0.3],
+    [47_175, 90, 0.2], [47_627, 110, 0.3], [48_300, 110, 0.3], [51_149, 260, 0.75],
+  ];
+  const w = 2048;
+  return canvasTexture(w, 2, (img) => {
+    for (let x = 0; x < w; x++) {
+      const r = inner + ((x + 0.5) / w) * (outer - inner);
+      let a = 0;
+      for (const [at, half, op] of rings) a = Math.max(a, op * Math.exp(-(((r - at) / half) ** 2)));
+      for (let y = 0; y < 2; y++) img.data.set([150, 150, 156, a * 255], (y * w + x) * 4);
+    }
+  });
 }
-float fbm(vec3 p) {
-  float s = 0.0, a = 0.5;
-  for (int i = 0; i < 5; i++) { s += a * noise(p); p *= 2.1; a *= 0.5; }
-  return s;
-}
-void main() {
-  #include <logdepthbuf_fragment>
-  vec3 p = vNormalW * 18.0;
-  float g = fbm(p + vec3(0.0, uTime * 0.05, uTime * 0.03));
-  float spots = smoothstep(0.72, 0.8, fbm(vNormalW * 3.0 + 7.0));
-  float mu = max(dot(vNormalV, vViewDir), 0.0);
-  float limb = 0.4 + 0.6 * pow(mu, 0.5); // limb darkening
-  vec3 c = mix(vec3(1.0, 0.55, 0.12), vec3(1.0, 0.93, 0.7), g);
-  c *= limb * (1.0 - 0.6 * spots);
-  gl_FragColor = vec4(c * 1.25, 1.0);
-}`;
 
 // ---------- detailed maps on approach ----------
 // Each body starts with a light map (public/textures). When it grows past HD_IN pixels on screen the
@@ -298,6 +243,34 @@ function hdFile(id: string): (done: (t: THREE.Texture) => void) => void {
   }, undefined, () => done(null as unknown as THREE.Texture));
 }
 
+/** The same for a globe: the detailed map, and for rocky worlds the relief that goes with it. */
+function hdGlobe(globe: Globe, id: string, relief: boolean): void {
+  const light = window.matchMedia("(pointer: coarse)").matches; // phones get the relief at half size
+  let rough: THREE.Texture | null = null, wanted = false;
+  hdEntries.push({
+    mesh: globe.mesh, state: "idle", tex: null, px: 0,
+    load: (done) => {
+      wanted = true;
+      if (relief) loader.load(`${TEX}hd/${id}_n${light ? "2k" : ""}.webp`, (n) => {
+        if (!wanted) { n.dispose(); return; }
+        n.anisotropy = 8;
+        rough = n;
+        globe.setRelief(n);
+      }, undefined, () => undefined);
+      if (id === "saturn") saturnTexture("hd/saturn.jpg", 4096, 2048, done); // with the polar hexagon painted in
+      else hdFile(id)(done);
+    },
+    apply(t) {
+      globe.setMap(t);
+      if (t) return;
+      wanted = false;
+      globe.setRelief(null);
+      rough?.dispose();
+      rough = null;
+    },
+  });
+}
+
 /** Swap mat.map for the detailed map of id while the body is big on screen. */
 function hdMap(mesh: THREE.Mesh, id: string, mat: THREE.MeshStandardMaterial): void {
   const base = mat.map;
@@ -312,6 +285,7 @@ const _s = new THREE.Vector3();
 /** Call once a frame: loads detailed maps for bodies that fill the screen, drops far ones. */
 export function updateDetailedMaps(camera: THREE.PerspectiveCamera, viewHeight: number): void {
   for (const e of earths) e.update(camera, viewHeight, performance.now());
+  updateGlobes(camera, viewHeight, performance.now() / 1000);
   const k = viewHeight / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
   for (const e of hdEntries) {
     if (!e.mesh.geometry.boundingSphere) e.mesh.geometry.computeBoundingSphere();
@@ -363,105 +337,85 @@ export interface PlanetVisual {
   update(jd: number, sunDirWorld: THREE.Vector3, time: number): void;
 }
 
-export function createPlanet(id: string, radius: number): PlanetVisual {
-  const geo = new THREE.SphereGeometry(radius, 96, 48);
-  const body = new THREE.Group();
-  const spin = new THREE.Group();
-  body.add(spin);
-  const extras: { update?: (sunDir: THREE.Vector3) => void } = {};
+const rgb = (r: number, g: number, b: number) => new THREE.Color(r, g, b);
 
+/** How each planet looks: clouds or rock, colour of its haze, thickness of its air. */
+function globeOptions(id: string): GlobeOptions {
+  switch (id) {
+    case "mercury": return { map: tex("mercury.jpg"), tint: rgb(1.12, 1.05, 0.97), saturation: 0.75 };
+    case "venus": return {
+      map: tex("venus.jpg"), veil: tex("venus_clouds.jpg"), tint: rgb(1.02, 0.98, 0.9), saturation: 0.85,
+      haze: { color: rgb(1.0, 0.9, 0.68), amount: 0.55 },
+      air: { color: rgb(1.0, 0.86, 0.6), dusk: rgb(1.0, 0.55, 0.22), height: 0.0045, power: 0.8 },
+    };
+    case "mars": return {
+      map: tex("mars.jpg"), tint: rgb(1.1, 1.02, 0.95), saturation: 0.9,
+      haze: { color: rgb(0.86, 0.6, 0.44), amount: 0.5 },
+      air: { color: rgb(0.8, 0.52, 0.38), dusk: rgb(0.35, 0.5, 0.75), height: 0.0032, power: 0.55 },
+    };
+    case "jupiter": return {
+      map: tex("jupiter.jpg"), flat: 0.935, gas: true, flow: 1, tint: rgb(1.06, 0.98, 0.87),
+      haze: { color: rgb(0.62, 0.55, 0.5), amount: 0.35 },
+    };
+    case "saturn": {
+      const inner = 66_900, outer = 140_500, R = 58_232;
+      return {
+        map: saturnTexture(), flat: 0.902, gas: true, flow: 0.5, tint: rgb(0.91, 0.86, 0.75), saturation: 0.95,
+        haze: { color: rgb(0.8, 0.7, 0.5), amount: 0.35 },
+        rings: { inner: inner / R, outer: outer / R, map: saturnRings(inner, outer), gain: 1.05 },
+      };
+    }
+    case "uranus": {
+      const inner = 41_000, outer = 52_000, R = 25_362;
+      return {
+        map: uranusTexture(), flat: 0.977, gas: true, tint: rgb(0.78, 0.84, 0.86), haze: { color: rgb(0.62, 0.9, 0.98), amount: 0.45 },
+        air: { color: rgb(0.45, 0.82, 0.95), dusk: rgb(0.2, 0.4, 0.55), height: 0.0035, power: 0.5 },
+        rings: { inner: inner / R, outer: outer / R, map: uranusRings(inner, outer), gain: 0.55 },
+      };
+    }
+    default: return {
+      map: tex("neptune.jpg"), flat: 0.983, gas: true, flow: 0.8, tint: rgb(1.15, 1.2, 1.12), saturation: 0.82,
+      haze: { color: rgb(0.42, 0.62, 1.0), amount: 0.5 },
+      air: { color: rgb(0.32, 0.55, 1.0), dusk: rgb(0.15, 0.25, 0.6), height: 0.0035, power: 0.55 },
+    };
+  }
+}
+
+export function createPlanet(id: string, radius: number): PlanetVisual {
+  const body = new THREE.Group();
+  let setSun: ((dir: THREE.Vector3) => void) | null = null;
   if (id === "earth") {
     const earth = createEarth(radius, tex);
     earths.push(earth);
     hdEntries.push({ mesh: earth.clouds, load: hdFile("earth_clouds"), state: "idle", tex: null, px: 0, apply: earth.setCloudMap });
     body.add(earth.body);
-    extras.update = earth.setSun;
+    setSun = earth.setSun;
   } else {
-    const maps: Record<string, string> = {
-      venus: "venus.jpg", mars: "mars.jpg", jupiter: "jupiter.jpg", neptune: "neptune.jpg",
-    };
-    const map = id === "saturn" ? saturnTexture() : maps[id] ? tex(maps[id]) : id === "mercury" ? mercuryTexture() : uranusTexture();
-    // NASA's Saturn map is very saturated; tone it toward the observed pale gold
-    const color = id === "saturn" ? new THREE.Color(0.92, 0.88, 0.8) : new THREE.Color(1, 1, 1);
-    const mat = new THREE.MeshStandardMaterial({ map, color, roughness: 1, metalness: 0 });
-    const mesh = new THREE.Mesh(geo, mat);
-    spin.add(mesh);
-    if (id === "saturn") {
-      // the detailed Saturn gets the same polar hexagon painted in
-      hdEntries.push({
-        mesh, state: "idle", tex: null, px: 0,
-        load: (done) => { saturnTexture("hd/saturn.jpg", 4096, 2048, done); },
-        apply(t) { mat.map = t ?? map; mat.needsUpdate = true; },
-      });
-    } else if (id !== "uranus") {
-      hdMap(mesh, id, mat);
-    }
-    if (id === "venus" || id === "mars" || id === "neptune" || id === "uranus") {
-      const tint: Record<string, [number, number, number]> = {
-        venus: [1.0, 0.85, 0.55], mars: [1.0, 0.6, 0.45], neptune: [0.35, 0.55, 1.0], uranus: [0.55, 0.9, 1.0],
-      };
-      const sunDir = { value: new THREE.Vector3(1, 0, 0) };
-      body.add(new THREE.Mesh(
-        new THREE.SphereGeometry(radius * 1.03, 64, 32),
-        new THREE.ShaderMaterial({
-          uniforms: { uSunDir: sunDir, uColor: { value: new THREE.Color(...tint[id]) } },
-          vertexShader: glowVertex, fragmentShader: atmosphereFragment,
-          transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-        }),
-      ));
-      extras.update = (d) => sunDir.value.copy(d);
-    }
-    if (id === "saturn") {
-      const km = radius / 58_232;
-      const inner = 74_000, outer = 140_400;
-      const ringGeo = new THREE.RingGeometry(inner * km, outer * km, 256, 1);
-      const pos = ringGeo.attributes.position as THREE.BufferAttribute;
-      const uv = ringGeo.attributes.uv as THREE.BufferAttribute;
-      for (let k = 0; k < pos.count; k++) {
-        const r = Math.hypot(pos.getX(k), pos.getY(k)) / km;
-        uv.setXY(k, (r - inner) / (outer - inner), 0.5);
-      }
-      // Sunlight grazes the rings around Saturn's 2025 equinox, so plain lighting leaves them
-      // almost black; a little emission stands in for light scattered inside the rings.
-      const ringMap = ringTexture(inner, outer);
-      const ring = new THREE.Mesh(ringGeo, new THREE.MeshStandardMaterial({
-        map: ringMap, emissiveMap: ringMap, emissive: new THREE.Color(0.32, 0.3, 0.27),
-        transparent: true, side: THREE.DoubleSide, depthWrite: false, roughness: 1,
-      }));
-      ring.rotation.x = -Math.PI / 2; // ring plane = equator (local xz)
-      body.add(ring);
-    }
+    const globe = createGlobe(body, radius, globeOptions(id));
+    if (id !== "uranus") hdGlobe(globe, id, id === "mars" || id === "mercury");
   }
-
   return {
     body,
     update(jd, sunDir) {
       orientation(id, jd, body.quaternion);
-      extras.update?.(sunDir);
+      setSun?.(sunDir);
     },
   };
 }
 
-export function createSun(radius: number): { mesh: THREE.Mesh; update(jd: number, time: number): void } {
-  const uniforms = { uTime: { value: 0 } };
-  const mesh = new THREE.Mesh(
-    new THREE.SphereGeometry(radius, 96, 48),
-    new THREE.ShaderMaterial({ uniforms, vertexShader: glowVertex, fragmentShader: sunFragment }),
-  );
-  return {
-    mesh,
-    update(jd, time) {
-      orientation("sun", jd, mesh.quaternion);
-      uniforms.uTime.value = time;
-    },
-  };
+export function createSun(radius: number): { group: THREE.Group; update(jd: number, camera: THREE.PerspectiveCamera, time: number): void } {
+  const sun = createSunVisual(radius);
+  const group = new THREE.Group();
+  group.add(sun.mesh, sun.halo);
+  const q = new THREE.Quaternion();
+  return { group, update: (jd, camera, time) => sun.update(orientation("sun", jd, q), camera, time) };
 }
 
-export function createMoon(radius: number): THREE.Mesh {
-  const mat = new THREE.MeshStandardMaterial({ map: tex("moon.jpg"), roughness: 1, metalness: 0 });
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 128, 64), mat);
-  hdMap(mesh, "moon", mat);
-  return mesh;
+/** The Moon: the returned group carries the map (local +x faces the Earth). */
+export function createMoon(radius: number): THREE.Object3D {
+  const group = new THREE.Group();
+  hdGlobe(createGlobe(group, radius, { map: tex("moon.jpg"), tint: rgb(1.12, 1.08, 1.02) }), "moon", true);
+  return group;
 }
 
 const starVertex = /* glsl */ `

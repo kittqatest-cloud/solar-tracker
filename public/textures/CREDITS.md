@@ -2,13 +2,16 @@
 
 | File | Source |
 |---|---|
-| mars.jpg, venus.jpg, jupiter.jpg, saturn.jpg, neptune.jpg | NASA 3D Resources, https://github.com/nasa/NASA-3D-Resources ("Images and Textures") |
+| mercury.jpg, jupiter.jpg, saturn.jpg, neptune.jpg | the maps in hd/ made smaller: Solar System Scope, CC BY 4.0 (see below) |
+| venus_clouds.jpg | Solar System Scope, https://www.solarsystemscope.com/textures/, 4k_venus_atmosphere, CC BY 4.0, made smaller |
+| orbs/*.webp | small pictures of the globes drawn from these maps by data/make_orbs.py |
+| mars.jpg, venus.jpg | NASA 3D Resources, https://github.com/nasa/NASA-3D-Resources ("Images and Textures") |
 | stars.jpg | NASA 3D Resources, "Tycho Star Map" (NASA SVS; equatorial J2000, RA 0h at the centre) |
 | earth_day.jpg, earth_night.jpg, earth_clouds.png | three.js examples (examples/textures/planets), based on NASA Blue Marble and Black Marble |
 | moon.jpg | NASA SVS CGI Moon Kit, lroc_color_poles_2k.tif (LRO), converted to JPEG |
 
-Venus shows the Magellan radar surface map (the real planet is covered by clouds).
-Mercury, Uranus, the Sun and Saturn's rings are generated in code (src/visuals.ts);
+Venus shows its clouds from afar and the Magellan radar surface map close up.
+Uranus, the Sun and Saturn's rings are generated in code (src/visuals.ts, src/sun.ts);
 the ring transmission follows the known C, B, A rings, Cassini Division, Encke Gap and F ring.
 
 milkyway.jpg and public/data/sky_stars.json are derived from stars.jpg by data/make_sky.py:
@@ -28,6 +31,7 @@ map above and gives black-and-white mosaics the colour of the light map.
 | File | Source |
 |---|---|
 | hd/mercury, venus, mars, jupiter, saturn, neptune, earth_clouds | Solar System Scope, https://www.solarsystemscope.com/textures/, CC BY 4.0 (based on NASA data) |
+| hd/mars_n, moon_n, mercury_n (and _n2k) | relief baked by data/make_relief.py from altimetry: MGS MOLA (Mars), LRO LOLA (Moon), MESSENGER / USGS stereo model (Mercury); NASA and USGS, public domain |
 | hd/moon | NASA SVS CGI Moon Kit, lroc_color_poles_4k.tif (LRO), public domain |
 | hd/io, europa, ganymede, callisto | USGS Astrogeology, Voyager and Galileo SSI global mosaics, public domain |
 | hd/titan | USGS Astrogeology, Cassini ISS global mosaic, public domain |

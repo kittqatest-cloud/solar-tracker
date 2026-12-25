@@ -122,8 +122,7 @@ label.range small { color: var(--secondary); font-size: 12px; }
 .places { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; margin: 10px -8px 0; }
 .places button { display: grid; justify-items: center; gap: 8px; padding: 11px 0 9px; background: none; font-size: 11.5px; letter-spacing: -0.01em; }
 .places button:hover { background: var(--row); }
-.orb { width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle at 32% 30%, var(--a), var(--b) 58%, #0a0d14 104%); position: relative; }
-.orb.ring::after { content: ""; position: absolute; left: -9px; right: -9px; top: 11px; height: 8px; border: 2px solid #d9c391; border-radius: 50%; transform: rotate(-16deg); clip-path: polygon(0 45%, 100% 45%, 100% 100%, 0 100%); }
+.orb { width: 40px; height: 40px; margin: -3px 0 -4px; object-fit: contain; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips button, .chip-row button { padding: 8px 12px; font-size: 13.5px; }
 .sat-chips { margin: 4px 0 8px; }

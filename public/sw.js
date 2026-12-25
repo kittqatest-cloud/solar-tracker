@@ -1,7 +1,7 @@
 // Offline support: big static assets come from the cache, live data from the network first.
 // Static files are served cache-first under fixed names: raise the version whenever a texture or
 // model is replaced, or visitors keep the old one.
-const CACHE = "solar-tracker-v7";
+const CACHE = "solar-tracker-v8";
 const STATIC = /\/(textures|models|draco|icons)\//;
 const SKIP = /belt_full\.bin$/; // ~49 MB: never cached
 

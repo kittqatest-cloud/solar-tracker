@@ -34,6 +34,7 @@ import { PLANETS, planetElements, planetPosition } from "./planets";
 import { updateDetailedMaps,
   createDustDisk, createMoon, createOortCloud, createPlanet, createRing, createSatellite, createSky, createSun, eclipticToLatLon,
   latLonToEcliptic, type PlanetVisual, rockGeometry,
+  orientation as poleOf,
 } from "./visuals";
 
 /** Planet-centred position of a moon (ecliptic AU) from Horizons osculating elements. */
@@ -138,15 +139,41 @@ const bracketTex = spriteTexture((g, s) => {
   g.arc(s / 2, s / 2, s / 2 - 6, 0, Math.PI * 2);
   g.stroke();
 }, 128);
-const glowTex = spriteTexture((g, s) => {
+/** A plain glow without rays, for flashes and engines. */
+const softGlow = spriteTexture((g, s) => {
   const grad = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-  grad.addColorStop(0, "rgba(255,250,230,1)");
-  grad.addColorStop(0.12, "rgba(255,225,150,0.9)");
-  grad.addColorStop(0.35, "rgba(255,170,70,0.22)");
-  grad.addColorStop(1, "rgba(255,140,40,0)");
+  for (const [at, color] of [[0, "rgba(255,250,235,1)"], [0.15, "rgba(255,225,160,0.7)"], [0.45, "rgba(255,160,70,0.2)"], [1, "rgba(255,130,40,0)"]] as [number, string][]) grad.addColorStop(at, color);
   g.fillStyle = grad;
   g.fillRect(0, 0, s, s);
 }, 128);
+const glowTex = spriteTexture((g, s) => {
+  const c = s / 2;
+  const disc = (stops: [number, string][]) => {
+    const grad = g.createRadialGradient(c, c, 0, c, c, c);
+    for (const [at, color] of stops) grad.addColorStop(at, color);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, s, s);
+  };
+  disc([[0, "rgba(255,236,200,0.5)"], [0.1, "rgba(255,206,130,0.34)"], [0.3, "rgba(255,160,70,0.12)"], [1, "rgba(255,130,40,0)"]]);
+  // fine rays, as a camera sees a bright star
+  g.globalCompositeOperation = "lighter";
+  for (let k = 0; k < 6; k++) {
+    g.save();
+    g.translate(c, c);
+    g.rotate((k * Math.PI) / 6 + 0.26);
+    const len = k % 3 === 0 ? c * 0.95 : c * 0.55;
+    const ray = g.createLinearGradient(-len, 0, len, 0);
+    ray.addColorStop(0, "rgba(255,190,110,0)");
+    ray.addColorStop(0.5, `rgba(255,232,190,${k % 3 === 0 ? 0.55 : 0.28})`);
+    ray.addColorStop(1, "rgba(255,190,110,0)");
+    g.fillStyle = ray;
+    g.beginPath();
+    g.moveTo(-len, 0); g.lineTo(0, 1.6); g.lineTo(len, 0); g.lineTo(0, -1.6);
+    g.fill();
+    g.restore();
+  }
+  disc([[0, "rgba(255,255,250,1)"], [0.045, "rgba(255,250,232,1)"], [0.1, "rgba(255,226,160,0.4)"], [0.2, "rgba(255,190,100,0)"]]);
+}, 256);
 
 function marker(tex: THREE.Texture, color: number, size: number, additive = false): THREE.Sprite {
   const m = new THREE.Sprite(new THREE.SpriteMaterial({
@@ -244,9 +271,12 @@ interface Body {
 
 const sameSel = (a: Selection | null, b: Selection | null) => JSON.stringify(a) === JSON.stringify(b);
 
+/** Lets the browser draw a frame of the start screen between two pieces of heavy work. */
+const breathe = () => new Promise<void>((go) => { window.setTimeout(go, 0); });
+
 async function main(): Promise<void> {
-  await bangOver; // let the opening explosion have the device to itself
-  const data = await loadData();
+  await bangOver; // let the opening show have the device to itself
+  const data = await dataSoon.catch(loadData); // on its way since the page opened; once more if that failed
   const container = $("#scene");
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
@@ -287,8 +317,8 @@ async function main(): Promise<void> {
   // Sun
   const sun = createSun(SUN_RADIUS);
   const sunGroup = new THREE.Group();
-  const sunGlow = marker(glowTex, 0xffffff, 0.09, true);
-  sunGroup.add(sun.mesh, sunGlow);
+  const sunGlow = marker(glowTex, 0xffffff, 0.17, true);
+  sunGroup.add(sun.group, sunGlow);
   const sunLabel = label(MAP_NAMES.sun, "planet");
   sunGroup.add(sunLabel);
   scene.add(sunGroup);
@@ -299,6 +329,7 @@ async function main(): Promise<void> {
   scene.add(orbitGroup);
   const jdNow = jdFromDate(new Date());
   for (const p of PLANETS) {
+    await breathe();
     const group = new THREE.Group();
     const radius = p.radiusKm / AU_KM;
     const vis = createPlanet(p.id, radius);
@@ -347,6 +378,7 @@ async function main(): Promise<void> {
   // Moons of the other planets
   const satOrbits: { group: THREE.Group; parent: string }[] = [];
   for (const m of data.moons) {
+    if (satOrbits.length % 4 === 0) await breathe();
     const info = SATELLITES[m.id];
     const group = new THREE.Group();
     const radius = m.radiusKm / AU_KM;
@@ -398,6 +430,7 @@ async function main(): Promise<void> {
     applyFarFilter();
   });
 
+  await breathe();
   const beltDust = createDustDisk(2.1, 3.3, 0.06, 24000, 0xb9a98c, 0.22, 11);
   const kuiperDust = createDustDisk(30, 50, 0.08, 26000, 0x8fb0d8, 0.18, 12);
   const oort = createOortCloud(40000);
@@ -587,6 +620,7 @@ async function main(): Promise<void> {
   }
 
   // Asteroids
+  await breathe();
   const compArr = new Float32Array(Math.floor(data.elems.length / data.meta.stride));
   (data.info.spec ?? []).forEach((sp, k) => {
     const g = compGroup(sp);
@@ -716,6 +750,25 @@ async function main(): Promise<void> {
         if (world.dist < 0.005) dirOverride.addScaledVector(at3.sub(world.at).normalize(), 0.75);
       }
     }
+    // planets and moons: come in from the lit side, not over the dark one
+    if (!dirOverride && (sel.kind === "planet" || sel.kind === "moon" || sel.kind === "sat")) {
+      const p = positionOf(sel, state.jd);
+      if (p) {
+        const sunny = toV3(p).negate().normalize(), dir = offset.clone().normalize();
+        if (sel.kind === "planet" && sel.id === "saturn") {
+          // from the sunlit side of the rings, a little above their plane: from the other side they look dull
+          const pole = new THREE.Vector3(0, 1, 0).applyQuaternion(poleOf("saturn", state.jd));
+          const lift = sunny.dot(pole), flat = sunny.clone().addScaledVector(pole, -lift).normalize();
+          dirOverride = flat.applyAxisAngle(pole, 0.6).multiplyScalar(Math.cos(0.33)).addScaledVector(pole, Math.sin(0.33) * (lift < 0 ? -1 : 1));
+        }
+        const angle = dir.angleTo(sunny), most = 0.95; // about 55 degrees off the Sun leaves a soft shadow edge
+        if (!dirOverride && angle > most) {
+          const axis = new THREE.Vector3().crossVectors(sunny, dir);
+          if (axis.lengthSq() < 1e-6) axis.set(0, 1, 0);
+          dirOverride = sunny.applyAxisAngle(axis.normalize(), most);
+        }
+      }
+    }
     state.flight = {
       t0: performance.now(), dur: 1800,
       fromTarget: controls.target.clone(),
@@ -727,6 +780,7 @@ async function main(): Promise<void> {
 
   // ---------- selection & card ----------
 
+  await breathe();
   const card = $("#card");
   const cardBody = $("#card-body");
   const viewer = new ModelViewer();
@@ -1388,6 +1442,7 @@ async function main(): Promise<void> {
   });
 
   // close approaches
+  await breathe();
   const apList = $("#approaches");
   const ldPos = (ld: number) => Math.min(100, Math.sqrt(ld / 20) * 100).toFixed(1); // square root: room for the closest
   const pdesIndex = new Map(data.info.pdes.map((p, k) => [p, k]));
@@ -1454,7 +1509,7 @@ async function main(): Promise<void> {
   }
 
   $("#credits").innerHTML = `Орбиты: MPC · физ. данные: NASA JPL SBDB · сближения и риск: NASA CNEOS · телескопы: JPL Horizons ·
-    текстуры и 3D-модели: NASA (Blue Marble, LRO, GIBS, NASA 3D Resources, SVS Tycho). Снимки Хаббла: NASA, ESA, STScI. Меркурий, Уран, Солнце и кольца Сатурна нарисованы программно.
+    текстуры и 3D-модели: NASA (Blue Marble, LRO, GIBS, NASA 3D Resources, SVS Tycho). Снимки Хаббла: NASA, ESA, STScI. Рельеф Марса, Луны и Меркурия: MOLA, LOLA, MESSENGER. Карты планет: Solar System Scope (CC BY 4.0). Солнце, Уран и кольца нарисованы программно.
     Ориентация осей планет: IAU WGCCRE. Положения считаются в реальном времени по орбитам; вдали от сегодняшней даты точность снижается.`;
 
   // ---------- time controls ----------
@@ -1775,7 +1830,7 @@ async function main(): Promise<void> {
     for (let i = 0; i <= 600; i++) pts.push(tr.pos(tr.jdContact - span * 1.3 + (span * 1.3 * i) / 600));
     const path = orbitLine(pts, 0xef5b5b, 0.9);
     scene.add(path);
-    const flash = marker(glowTex, 0xffffff, 0.001, true);
+    const flash = marker(softGlow, 0xffffff, 0.001, true);
     flash.visible = false;
     scene.add(flash);
     const realD = params.real?.h != null ? (() => { const [lo, hi] = diameterFromH(params.real!.h!); return Math.sqrt(lo * hi) * 1000; })() : 19;
@@ -2147,6 +2202,12 @@ async function main(): Promise<void> {
     select(null);
     flyTo({ kind: "sun" }, 4.2);
   }
+  // out of the galaxy straight into the Solar System: the same glide goes on toward the Sun
+  stage.onReveal = () => {
+    const offset = camera.position.clone().sub(controls.target);
+    state.follow = { kind: "sun" };
+    state.flight = { t0: performance.now(), dur: 3800, fromTarget: controls.target.clone(), dir: offset.clone().normalize(), fromLen: offset.length() * 16, toLen: offset.length() };
+  };
   // after the start screen: the guide on request, or on the first visit
   void introDone.then((choice) => {
     if (choice === "help" || !localStorage.getItem("helpSeen")) openHelp();
@@ -2313,7 +2374,7 @@ async function main(): Promise<void> {
     state.flight = null;
     state.jd = jdFromDate(new Date());
     cleanup = new CleanupMission(omm, missionState.cleanMethod, state.jd,
-      (jd) => toV3(earthPos(jd)), (v, out) => toV3(v, out), glowTex, (craftEnv ??= studioEnvironment(renderer)));
+      (jd) => toV3(earthPos(jd)), (v, out) => toV3(v, out), softGlow, (craftEnv ??= studioEnvironment(renderer)));
     scene.add(cleanup.group);
     state.jd = cleanup.jd;
     cleanupFinished = false;
@@ -2626,7 +2687,15 @@ async function main(): Promise<void> {
   let last = performance.now();
   let hudTimer = 0;
 
+  let warm = 0;
   function frame(now: number): void {
+    // under the start screen draw a few frames, so every shader is ready, then wait for the reveal
+    if (!stage.revealed && warm++ >= 3) {
+      stage.ready = true;
+      last = now;
+      requestAnimationFrame(frame);
+      return;
+    }
     const wall = (now - last) / 1000;
     const dt = Math.min(0.25, wall);
     last = now;
@@ -2704,7 +2773,6 @@ async function main(): Promise<void> {
       for (const r of regionLabels) r.l.visible = camFromSun > r.min && camFromSun < r.max;
     }
     kuiperDust.rotation.y = (yearsFromJ2000 / 280) * Math.PI * 2;
-    sun.update(jd, now / 1000);
 
     // bodies
     const e = earthPos(jd);
@@ -2796,7 +2864,12 @@ async function main(): Promise<void> {
         }
       }
       b.marker.visible = show;
-      if (b === bodies[0]) b.marker.visible = true; // Sun glow always
+      if (b === bodies[0]) {
+        // from afar the Sun is a glare; close up its own corona takes over
+        const glare = 1 - THREE.MathUtils.smoothstep(rPx, 3, 14);
+        b.marker.visible = glare > 0.01;
+        b.marker.material.opacity = glare;
+      }
     }
 
     // spacecraft 3D models: shown when the camera is close, enlarged so they can be seen
@@ -2898,6 +2971,7 @@ async function main(): Promise<void> {
       }
     }
 
+    sun.update(jd, camera, now / 1000);
     updateDetailedMaps(camera, renderer.domElement.clientHeight);
     renderer.render(scene, camera);
     // labels must not pile up: keep the most important one where they overlap
@@ -2922,6 +2996,8 @@ async function main(): Promise<void> {
     });
   }
   openTab(compactLayout.matches ? null : (sessionStorage.getItem(TAB_KEY) ?? "places") || null);
+  // the graphics card builds the shaders in the background; do not wait for it forever
+  await Promise.race([renderer.compileAsync(scene, camera).catch(() => undefined), new Promise((go) => { window.setTimeout(go, 5000); })]);
   $("#loading").remove();
   requestAnimationFrame(frame);
 }
@@ -2960,7 +3036,10 @@ if ("serviceWorker" in navigator && import.meta.env.PROD) {
   void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);
 }
 
-// the start screen runs while the catalogue loads underneath
+// the catalogue downloads while the start screen shows; the app is built once the show comes to rest
+const dataSoon = new Promise<void>((go) => { window.setTimeout(go, 900); }).then(loadData);
+dataSoon.catch(() => undefined); // main() tries again and reports
+const stage = { ready: false, revealed: false, onReveal: () => {} };
 const audio = new SpaceAudio();
 // sound may start only inside a tap on phones: the intro calls back from its buttons and the skip tap
 const introDone: Promise<IntroChoice> = showIntro(document.body, {
@@ -2968,12 +3047,18 @@ const introDone: Promise<IntroChoice> = showIntro(document.body, {
   narrate: (url) => audio.narrate(url),
   preload: (url) => audio.preload(url),
   bang: () => audio.bang(),
+  ready: () => stage.ready,
+  reveal: () => {
+    stage.revealed = true;
+    stage.onReveal();
+  },
 });
 void introDone.then(() => window.setTimeout(offerInstall, 4000));
 // and if the intro was left some other way, the first tap anywhere starts it
 document.addEventListener("pointerdown", () => audio.start(), { once: true, capture: true });
 
 main().catch((err: unknown) => {
+  stage.ready = true; // let the start screen go, the message is underneath
   $("#loading").classList.add("error");
   $("#loading-text").textContent = `Не удалось загрузить данные: ${err instanceof Error ? err.message : String(err)}. Запусти "npm run data".`;
   console.error(err);
