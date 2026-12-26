@@ -34,12 +34,17 @@ jobs:
       - name: Download data (MPC, NASA JPL, CNEOS)
         env:
           LIVE_SITE: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
-        # if a source is down, keep yesterday's files from the live site rather than fail the build
+        # A push only changes the code: it takes the catalogues that the live site already has.
+        # The daily run downloads fresh ones; if a source is down or hangs, yesterday's files stay.
         run: |
-          python data/fetch_data.py || python data/restore_live.py "$LIVE_SITE" near
-          python data/fetch_far.py || python data/restore_live.py "$LIVE_SITE" far
+          if [ "$GITHUB_EVENT_NAME" = push ] && python data/restore_live.py "$LIVE_SITE" near && python data/restore_live.py "$LIVE_SITE" far; then
+            echo "catalogues reused from the live site"
+          else
+            timeout 20m python data/fetch_data.py || python data/restore_live.py "$LIVE_SITE" near
+            timeout 15m python data/fetch_far.py || python data/restore_live.py "$LIVE_SITE" far
+          fi
           python data/make_sky.py
-          python data/make_fixtures.py
+          timeout 4m python data/make_fixtures.py || echo "JPL Horizons did not answer: testing against the committed reference positions"
       - run: npm test
       - run: npm run build
         env:
