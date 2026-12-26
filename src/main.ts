@@ -30,6 +30,8 @@ import { VoyagerTour } from "./voyagerTour";
 import { Docking } from "./docking";
 import { PlanetHunt } from "./planetHunt";
 import { CometLanding } from "./cometLanding";
+import { clock, day, savedPlace, SKY_NAMES, SkyTonight } from "./skyTonight";
+import { guessCity, night, passes, sights } from "./skyMath";
 import { TARGETS as STARS } from "./transit";
 import { foldOnSky, makeSheet } from "./sheets";
 import type { Game, GameHost } from "./stage";
@@ -539,6 +541,7 @@ async function main(): Promise<void> {
   // satellites and debris around Earth (loaded after the start)
   let sats: { cloud: SatelliteCloud; origins: string[] } | null = null;
   const satGroupOn = [true, true, true, true]; // Starlink, other active, stations, debris
+  let issOmm: Omm | null = null; // for its flights over the city
   let derelicts: Omm[] = DERELICTS_FALLBACK; // big dead objects for the clean-up mission
   void loadDebris().then((raw) => {
     if (!raw) return;
@@ -547,6 +550,8 @@ async function main(): Promise<void> {
       for (const o of (list ?? []) as Omm[]) sources.push({ omm: o, group: group(o), origin });
     };
     add(raw.active, (o) => (o.OBJECT_NAME.startsWith("STARLINK") ? 0 : 1), "active");
+    issOmm = ((raw.stations ?? raw.active ?? []) as Omm[]).find((o) => o.NORAD_CAT_ID === 25544) ?? null;
+    tellSky();
     add(raw.stations, (o) => (/ISS \(ZARYA\)|TIANHE/.test(o.OBJECT_NAME) ? 2 : 1), "stations");
     for (const key of ["debris_fy1c", "debris_iridium", "debris_cosmos"]) add(raw[key], () => 3, key);
     const fresh = (raw.derelicts ?? []) as Omm[];
@@ -2371,6 +2376,24 @@ async function main(): Promise<void> {
       if (speed < best) localStorage.setItem("moonBest", String(Math.max(0.1, speed)));
     }, launchMoon), () => openMission("moon"));
   }
+
+  // ---------- the sky over the user's city ----------
+  function openSky(): void {
+    let then = () => tellSky();
+    play((host) => new SkyTonight(host, data.stars, issOmm, savedPlace(guessCity), (id) => {
+      then = () => { tellSky(); document.querySelector<HTMLElement>(`[data-goto="${id}"]`)?.click(); };
+      host.exit();
+    }), () => then());
+  }
+  /** One line about tonight on the button. */
+  function tellSky(): void {
+    const place = savedPlace(guessCity), now = jdFromDate(new Date()), n = night(place, now);
+    const names = n ? sights(place, n).filter((x) => x.mag < 2 && x.when === "вечером").map((x) => SKY_NAMES[x.id]) : [];
+    const f = issOmm && n ? passes(issOmm, place, Math.max(now, n.set - 0.02), 5, 1)[0] : undefined;
+    $("#sky-line").textContent = `${place.name}. ${names.length ? `Вечером: ${names.join(", ")}` : "Какие планеты видно и где их искать"}${f ? `. МКС ${n && f.from < n.rise ? "в" : `${day(f.from, place)} в`} ${clock(f.from, place)}` : ""}`;
+  }
+  $("#sky-open").addEventListener("click", openSky);
+  tellSky();
 
   /** Buttons with data-launch start these. */
   const launchers: Record<string, () => void> = {

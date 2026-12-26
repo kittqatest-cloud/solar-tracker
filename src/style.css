@@ -486,6 +486,20 @@ body:has(#card:not([hidden])) #scalebar { margin-right: 356px; }
 .zone i { position: absolute; top: 0; bottom: 0; }
 .zone u { position: absolute; left: 5%; top: 50%; width: 38px; height: 38px; margin: -19px 0 0 -14px; border-radius: 50%; }
 .zone s { position: absolute; top: 50%; width: 16px; height: 16px; margin: -8px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.22); }
+.g-sky .sky-top { display: flex; align-items: center; gap: 8px; }
+.g-sky select { flex: 0 1 190px; min-width: 0; padding: 9px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--row); color: var(--text); font: inherit; }
+.g-sky select option { background: #101726; }
+.g-sky .sky-here { padding: 9px 11px; line-height: 0; }
+.g-sky output { margin-left: auto; min-width: 0; text-align: right; }
+.g-sky > input { display: block; width: 100%; margin: 12px 0; }
+.g-sky .chips { margin-bottom: 10px; }
+.g-sky .chips .on { background: var(--sun); color: #1a1206; }
+.g-sky p { margin: 0; min-height: 3.9em; }
+.link { padding: 0; background: none; color: var(--earth); text-decoration: underline; font: inherit; }
+.sky-tile { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 10px; padding: 11px 13px; text-align: left; border-radius: 12px; background: linear-gradient(100deg, #17254a, #2b1f45 70%, #5a3038); }
+.sky-tile svg { flex: none; color: #ffd9a0; }
+.sky-tile b { display: block; font-weight: 600; }
+.sky-tile span span { display: block; font-size: 12.5px; color: #c9d3e6; }
 .g-sight { position: absolute; left: 50%; top: 50%; width: min(64vw, 64vh); transform: translate(-50%, -50%); pointer-events: none; }
 .g-sight svg { display: block; width: 100%; overflow: visible; fill: none; stroke: rgba(127, 220, 164, 0.75); stroke-width: 0.9; }
 .g-sight .now { stroke: var(--sun); }

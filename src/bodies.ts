@@ -1,23 +1,43 @@
 // Moon and spacecraft positions, plus the descriptive texts shown in the UI.
-import { DEG, type Elements, positionAt, type Vec3 } from "./orbit";
+import { DEG, type Vec3 } from "./orbit";
 import type { SpacecraftData } from "./data";
 
-/** Geocentric ecliptic position of the Moon (AU), mean-element model, ~1-2 deg accuracy. */
+// Main terms of the lunar theory (Meeus, Astronomical Algorithms, ch. 47): multiples of D, M, M', F,
+// then the longitude in 1e-6 degrees and the distance in metres.
+const MOON_LR = [
+  0, 0, 1, 0, 6288774, -20905355, 2, 0, -1, 0, 1274027, -3699111, 2, 0, 0, 0, 658314, -2955968, 0, 0, 2, 0, 213618, -569925,
+  0, 1, 0, 0, -185116, 48888, 0, 0, 0, 2, -114332, -3149, 2, 0, -2, 0, 58793, 246158, 2, -1, -1, 0, 57066, -152138,
+  2, 0, 1, 0, 53322, -170733, 2, -1, 0, 0, 45758, -204586, 0, 1, -1, 0, -40923, -129620, 1, 0, 0, 0, -34720, 108743,
+  0, 1, 1, 0, -30383, 104755, 2, 0, 0, -2, 15327, 10321, 0, 0, 1, 2, -12528, 0, 0, 0, 1, -2, 10980, 79661,
+  4, 0, -1, 0, 10675, -34782, 0, 0, 3, 0, 10034, -23210, 4, 0, -2, 0, 8548, -21636, 2, 1, -1, 0, -7888, 24208,
+  2, 1, 0, 0, -6766, 30824, 1, 0, -1, 0, -5163, -8379, 1, 1, 0, 0, 4987, -16675, 2, -1, 1, 0, 4036, -12831,
+  2, 0, 2, 0, 3994, -10445, 4, 0, 0, 0, 3861, -11650, 2, 0, -3, 0, 3665, 14403,
+];
+const MOON_B = [ // multiples, latitude in 1e-6 degrees
+  0, 0, 0, 1, 5128122, 0, 0, 1, 1, 280602, 0, 0, 1, -1, 277693, 2, 0, 0, -1, 173237, 2, 0, -1, 1, 55413, 2, 0, -1, -1, 46271,
+  2, 0, 0, 1, 32573, 0, 0, 2, 1, 17198, 2, 0, 1, -1, 9266, 0, 0, 2, -1, 8822, 2, -1, 0, -1, 8216, 2, 0, -2, -1, 4324, 2, 0, 1, 1, 4200,
+];
+
+/** Geocentric position of the Moon, ecliptic J2000 (AU); good to about 0.01 degrees near today. */
 export function moonGeocentric(jd: number, out: Vec3 = [0, 0, 0]): Vec3 {
-  const d = jd - 2_451_545.0;
-  const meanAnomaly = 134.963 + 13.064993 * d;
-  const node = 125.045 - 0.0529538 * d;
-  const longPerigee = 83.353 + 0.111404 * d;
-  const el: Elements = {
-    a: 384_400 / 149_597_870.7,
-    e: 0.0549,
-    i: 5.145 * DEG,
-    node: node * DEG,
-    peri: (longPerigee - node) * DEG,
-    m0: meanAnomaly * DEG,
-    epoch: jd,
-  };
-  return positionAt(el, jd, out);
+  const t = (jd + 0.0008 - 2_451_545) / 36_525; // 69 s between clock time and even ephemeris time
+  const base = 218.3164477 + 481267.88123421 * t - 0.0015786 * t * t;
+  const D = 297.8501921 + 445267.1114034 * t - 0.0018819 * t * t, M = 357.5291092 + 35999.0502909 * t;
+  const A = 134.9633964 + 477198.8675055 * t + 0.0087414 * t * t, F = 93.272095 + 483202.0175233 * t - 0.0036539 * t * t;
+  const ecc = 1 - 0.002516 * t;
+  let l = 0, r = 385_000_560, b = 0;
+  for (let k = 0; k < MOON_LR.length; k += 6) {
+    const a = (MOON_LR[k] * D + MOON_LR[k + 1] * M + MOON_LR[k + 2] * A + MOON_LR[k + 3] * F) * DEG, q = MOON_LR[k + 1] ? ecc : 1;
+    l += MOON_LR[k + 4] * q * Math.sin(a);
+    r += MOON_LR[k + 5] * q * Math.cos(a);
+  }
+  for (let k = 0; k < MOON_B.length; k += 5) b += MOON_B[k + 4] * (MOON_B[k + 1] ? ecc : 1) * Math.sin((MOON_B[k] * D + MOON_B[k + 1] * M + MOON_B[k + 2] * A + MOON_B[k + 3] * F) * DEG);
+  const lon = (base + l * 1e-6 - 1.39697 * t) * DEG, lat = b * 1e-6 * DEG; // back from the equinox of date to J2000
+  const au = r / 149_597_870_700;
+  out[0] = au * Math.cos(lat) * Math.cos(lon);
+  out[1] = au * Math.cos(lat) * Math.sin(lon);
+  out[2] = au * Math.sin(lat);
+  return out;
 }
 
 /** Linear interpolation in the Horizons samples; null outside the covered time range. */
