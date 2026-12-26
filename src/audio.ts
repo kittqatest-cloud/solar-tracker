@@ -1,13 +1,7 @@
-// Calm generative space music and impact sounds, synthesised with Web Audio (no audio files).
+// Background music (src/music.ts) and impact sounds, synthesised with Web Audio.
+import { PAUSE_S, PIECES, reverbBuffer } from "./music";
 
-const CHORDS = [
-  // slow, open chords (Hz): Dmaj9, Bm9, Gmaj7(#11), Aadd9 over low roots
-  [73.42, 146.83, 220.0, 277.18, 329.63],
-  [61.74, 123.47, 185.0, 220.0, 277.18],
-  [49.0, 98.0, 146.83, 185.0, 277.18],
-  [55.0, 110.0, 164.81, 246.94, 329.63],
-];
-const SPARKLE = [587.33, 659.25, 739.99, 880.0, 987.77, 1108.73];
+const NEXT_KEY = "musicNext";
 
 export class SpaceAudio {
   private ctx: AudioContext | null = null;
@@ -15,7 +9,9 @@ export class SpaceAudio {
   private musicBus: GainNode | null = null;
   private reverb: ConvolverNode | null = null;
   private timer = 0;
-  private chord = 0;
+  private piece = 0;
+  private bar = 0;
+  private at = 0;
   enabled = localStorage.getItem("soundOn") !== "0";
 
   /** Must be called from a user gesture (browsers block audio until then). */
@@ -74,8 +70,8 @@ export class SpaceAudio {
     this.master.gain.cancelScheduledValues(t);
     this.master.gain.setTargetAtTime(this.enabled ? 0.9 : 0, t, 0.6);
     if (this.enabled && !this.timer) {
-      this.playChord();
-      this.timer = window.setInterval(() => this.playChord(), 11000);
+      this.playOn();
+      this.timer = window.setInterval(() => this.playOn(), 500);
     }
     if (!this.enabled && this.timer) {
       clearInterval(this.timer);
@@ -86,18 +82,14 @@ export class SpaceAudio {
   private init(): void {
     const ctx = new AudioContext();
     this.ctx = ctx;
+    // every visit opens with the next piece
+    this.piece = (Number(localStorage.getItem(NEXT_KEY)) || 0) % PIECES.length;
+    localStorage.setItem(NEXT_KEY, String((this.piece + 1) % PIECES.length));
     this.master = ctx.createGain();
     this.master.gain.value = 0;
     this.master.connect(ctx.destination);
-    // a long, soft reverb from decaying noise
-    const len = ctx.sampleRate * 5;
-    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
-    for (let ch = 0; ch < 2; ch++) {
-      const d = ir.getChannelData(ch);
-      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
-    }
     this.reverb = ctx.createConvolver();
-    this.reverb.buffer = ir;
+    this.reverb.buffer = reverbBuffer(ctx);
     const wet = ctx.createGain();
     wet.gain.value = 0.9;
     this.reverb.connect(wet).connect(this.master);
@@ -107,43 +99,19 @@ export class SpaceAudio {
     this.musicBus.connect(this.reverb);
   }
 
-  private playChord(): void {
-    const ctx = this.ctx!, bus = this.musicBus!;
-    const t = ctx.currentTime;
-    const notes = CHORDS[this.chord % CHORDS.length];
-    this.chord++;
-    for (const f of notes) {
-      for (const detune of [-6, 5]) {
-        const o = ctx.createOscillator();
-        o.type = f < 100 ? "sine" : "triangle";
-        o.frequency.value = f;
-        o.detune.value = detune;
-        const lp = ctx.createBiquadFilter();
-        lp.type = "lowpass";
-        lp.frequency.value = 900;
-        const g = ctx.createGain();
-        g.gain.setValueAtTime(0, t);
-        g.gain.linearRampToValueAtTime(f < 100 ? 0.5 : 0.22, t + 4.5); // slow swell
-        g.gain.setTargetAtTime(0, t + 9, 2.2); // long fade into the next chord
-        o.connect(lp).connect(g).connect(bus);
-        o.start(t);
-        o.stop(t + 18);
+  /** Keeps a couple of seconds of music scheduled ahead; the pieces take turns with a pause between. */
+  private playOn(): void {
+    const now = this.ctx!.currentTime;
+    if (this.at < now) this.at = now + 0.1; // just switched on, or the page was asleep
+    while (this.at < now + 2.5) {
+      const piece = PIECES[this.piece];
+      piece.play({ ctx: this.ctx!, dry: this.musicBus!, wet: this.reverb!, level: piece.level }, this.bar, this.at);
+      this.at += piece.bar;
+      if (++this.bar >= piece.bars) {
+        this.bar = 0;
+        this.at += PAUSE_S;
+        this.piece = (this.piece + 1) % PIECES.length;
       }
-    }
-    // a few soft, distant chimes
-    for (let i = 0; i < 3; i++) {
-      if (Math.random() < 0.35) continue;
-      const at = t + 2 + Math.random() * 8;
-      const o = ctx.createOscillator();
-      o.type = "sine";
-      o.frequency.value = SPARKLE[Math.floor(Math.random() * SPARKLE.length)];
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0, at);
-      g.gain.linearRampToValueAtTime(0.09, at + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, at + 4);
-      o.connect(g).connect(this.reverb!);
-      o.start(at);
-      o.stop(at + 4.2);
     }
   }
 

@@ -453,7 +453,7 @@ body:has(#card:not([hidden])) #scalebar { margin-right: 356px; }
 
 /* ---------- start screen ---------- */
 #intro { position: fixed; inset: 0; z-index: 60; background: #000; transition: opacity 0.2s; }
-#intro canvas { position: absolute; inset: 0; display: block; }
+#intro canvas { position: absolute; inset: 0; display: block; touch-action: none; }
 .intro-text { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; padding: 60px 20px calc(7vh + var(--sab)); pointer-events: none; background: linear-gradient(transparent, rgba(0, 0, 0, 0.88) 45%); transition: opacity 0.3s; }
 .intro-title { font: 640 clamp(42px, 8vw, 78px)/1 var(--figures); letter-spacing: 0.01em; color: #fff; text-shadow: 0 2px 20px #000; }
 .intro-sub { max-width: 600px; margin: 10px auto 22px; color: #c9d3e6; font-size: 15px; text-shadow: 0 1px 8px #000; text-wrap: balance; }
@@ -471,9 +471,14 @@ body:has(#card:not([hidden])) #scalebar { margin-right: 356px; }
 #intro-dist { position: absolute; top: calc(18px + var(--sat)); right: calc(22px + var(--sar)); text-align: right; color: #dce4f2; text-shadow: 0 1px 6px #000; pointer-events: none; }
 #intro-dist b { display: block; font: 600 32px/1 var(--figures); font-variant-numeric: tabular-nums; }
 #intro-dist span { font-size: 12.5px; color: #a5b1c8; }
-.intro-gal { position: absolute; left: 0; top: 0; pointer-events: none; display: flex; flex-direction: column; align-items: center; margin-top: 14px; transition: opacity 0.4s; white-space: nowrap; text-shadow: 0 1px 6px #000; }
+.intro-gal { position: absolute; left: 0; top: 0; pointer-events: none; display: flex; flex-direction: column; align-items: flex-start; margin-top: 14px; transition: opacity 0.4s; white-space: nowrap; text-shadow: 0 1px 6px #000; }
 .intro-gal b { font-size: 13px; font-weight: 600; color: #e6ecf7; translate: -50% 0; }
 .intro-gal span { font-size: 12px; color: #a5b1c8; translate: -50% 0; }
+.intro-gal.place { margin-top: -8px; }
+.intro-gal.place { text-shadow: 0 0 3px #000, 0 1px 8px #000, 0 0 14px rgba(0, 0, 0, 0.7); }
+.intro-gal.place b { font-size: 12px; font-weight: 500; color: #e2eaf9; }
+.intro-gal.place span { color: #d3dcee; }
+.intro-gal.place span:empty { display: none; }
 #intro-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
 #intro-era { position: absolute; top: calc(12vh + var(--sat)); left: 0; right: 0; text-align: center; pointer-events: none; opacity: 0; color: #e9edf2; text-shadow: 0 2px 12px #000; }
 #intro-era b { display: block; font: 640 clamp(32px, 6vw, 50px)/1.05 var(--figures); }

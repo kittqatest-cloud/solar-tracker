@@ -31,7 +31,7 @@ images and drawings.
 
 ## Milky Way map (start screen)
 
-`public/textures/galaxy.jpg`: "The best Milky Way map by Gaia", ESA/Gaia/DPAC, Stefan Payne-Wardenaar, CC BY-SA 3.0 IGO
+`public/textures/galaxy_light.webp`, `public/textures/galaxy_dust.webp`: "The best Milky Way map by Gaia", ESA/Gaia/DPAC, Stefan Payne-Wardenaar, CC BY-SA 3.0 IGO
 (https://www.esa.int/ESA_Multimedia/Images/2025/01/The_best_Milky_Way_map_by_Gaia).
-Scaled, with saturation and contrast raised by `data/prepare_galaxy.py`; the derived file keeps the same licence.
+Split into starlight and dust by `data/prepare_galaxy.py` for the volumetric galaxy of the start screen; the derived files keep the same licence. Names of the spiral arms and the scale come from ESA's labelled copy of the map.
 - lm.glb (Apollo Lunar Module), astronaut.glb, osirisrex.glb: NASA 3D Resources, public domain, compressed
