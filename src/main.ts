@@ -27,6 +27,7 @@ import { AsteroidSample, ROCKS } from "./asteroidSample";
 import { HubbleRepair } from "./hubbleRepair";
 import { MarsLanding } from "./marsLanding";
 import { VoyagerTour } from "./voyagerTour";
+import { Docking } from "./docking";
 import { foldOnSky, makeSheet } from "./sheets";
 import type { Game, GameHost } from "./stage";
 import {
@@ -1353,6 +1354,7 @@ async function main(): Promise<void> {
       moon: n("moonBest") ? `лучшая посадка: ${nf(1).format(n("moonBest"))} м/с` : "",
       mining: n("sampleGrams") ? `привезено ${nf(0).format(n("sampleGrams"))} г` : "",
       hubble: n("hubbleFixed") ? `починок: ${n("hubbleFixed")} из 5` : "",
+      docking: localStorage.getItem("dockBest") ? `касание ${n("dockBest").toFixed(2).replace(".", ",")} м/с` : "",
       voyager: n("tourPlanets") ? (n("tourPlanets") > 3 ? "долетел до Нептуна" : `планет пройдено: ${n("tourPlanets")} из 4`) : "",
       mars: localStorage.getItem("marsBest") !== null ? `лучший промах: ${nf(1).format(n("marsBest"))} км` : "",
     };
@@ -2242,7 +2244,7 @@ async function main(): Promise<void> {
 
   // ---------- missions ----------
 
-  type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris" | "mars" | "voyager";
+  type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris" | "mars" | "voyager" | "docking";
   const missionState = { moonManual: false, rock: "bennu", cleanTarget: 27386, cleanMethod: "arms" as CaptureMethod, hubble: "sm1", hubbleDone: new Set<string>(JSON.parse(localStorage.getItem("hubbleMissions") ?? "[]") as string[]), landing: "" as string, defendTarget: 0, probes: 5, years: 10, comp: false };
   const defendTargets = data.impacts.filter((o) => data.info.pdes.includes(o.des) && o.vis.length && (o.mass || o.diameter)).slice(0, 10);
   // start with a mid-size threat (100-400 m): big ones need too many probes for a first try
@@ -2261,6 +2263,7 @@ async function main(): Promise<void> {
     if (kind === "debris") renderDebris();
     if (kind === "mars") renderMars();
     if (kind === "voyager") renderVoyager();
+    if (kind === "docking") renderDocking();
   }
 
   let satLayerOn = true;
@@ -2365,6 +2368,8 @@ async function main(): Promise<void> {
       const best = localStorage.getItem("marsBest");
       if (best === null || r.missKm < Number(best)) localStorage.setItem("marsBest", r.missKm.toFixed(2));
     }, launchers.mars), () => openMission("mars")),
+    docking: () => play((host) => dock(host, false), () => openMission("docking")),
+    dockingManual: () => play((host) => dock(host, true), () => openMission("docking")),
     voyager: () => play((host) => new VoyagerTour(host, (n) => {
       if (n > Number(localStorage.getItem("tourPlanets") ?? 0)) localStorage.setItem("tourPlanets", String(n));
     }, launchers.voyager), () => openMission("voyager")),
@@ -2554,6 +2559,22 @@ async function main(): Promise<void> {
     ].map(([a, b], i) => `<div class="comp-row"><span class="step-n">${i + 1}</span><div><b>${a}</b><div class="secondary small">${b}</div></div></div>`).join("");
     html += `<div class="actions"><button data-launch="mars">Начать посадку</button></div>`;
     html += `<p class="secondary small">Так сели Curiosity в 2012 году и Perseverance в 2021-м. Парашюта на Марсе мало: воздух там в сто раз реже земного. А двигатели слишком близко к грунту подняли бы камни, поэтому марсоход опускают на тросах.</p>`;
+    cardBody.innerHTML = html;
+  }
+
+  const dock = (host: GameHost, manual: boolean) => new Docking(host, manual, (speed) => {
+    if (speed < Number(localStorage.getItem("dockBest") ?? 9)) localStorage.setItem("dockBest", String(Math.max(0.01, speed)));
+  }, manual ? launchers.dockingManual : launchers.docking);
+  function renderDocking(): void {
+    let html = `<div class="kind">Миссия · Стыковка с МКС</div><h2>Причалить на орбите</h2>`;
+    html += `<p>Ты в корабле, до станции 90 метров. В невесомости ничего не тормозит само: толкнул корабль, и он летит, пока не толкнёшь обратно.</p>`;
+    html += [
+      ["Выровняйся", "Джойстиком сдвинь корабль так, чтобы он оказался напротив стыковочного узла."],
+      ["Подойди на 20 метров и остановись", "Станция должна дать разрешение."],
+      ["Коснись мягко", "Скорость около 0,2 м/с и точно в центр. Кнопка «Камера» включает прицел."],
+    ].map(([a, b], i) => `<div class="comp-row"><span class="step-n">${i + 1}</span><div><b>${a}</b><div class="secondary small">${b}</div></div></div>`).join("");
+    html += `<div class="actions"><button data-launch="docking">Стыковаться</button><button data-launch="dockingManual" class="ghost">Без помощника</button></div>`;
+    html += `<p class="secondary small">Помощник сам гасит снос вбок, когда отпускаешь джойстик. Без него всё нужно гасить самому.</p>`;
     cardBody.innerHTML = html;
   }
 

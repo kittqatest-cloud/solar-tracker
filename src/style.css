@@ -473,6 +473,9 @@ body:has(#card:not([hidden])) #scalebar { margin-right: 356px; }
 .g-map svg { display: block; width: 100%; fill: none; stroke: rgba(150, 180, 235, 0.35); }
 .g-map .disc { fill: rgba(255, 192, 97, 0.35); stroke: var(--sun); }
 .g-tag { position: absolute; left: 0; top: 0; font-size: 13px; color: #d7e1f3; text-shadow: 0 1px 4px #000, 0 0 8px #000; white-space: nowrap; pointer-events: none; transition: opacity 0.3s; }
+.g-sight { position: absolute; left: 50%; top: 50%; width: min(64vw, 64vh); transform: translate(-50%, -50%); pointer-events: none; }
+.g-sight svg { display: block; width: 100%; overflow: visible; fill: none; stroke: rgba(127, 220, 164, 0.75); stroke-width: 0.9; }
+.g-sight .now { stroke: var(--sun); }
 .g-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
 .g-map .goal { stroke: var(--ok); stroke-width: 1.5; }
 .g-map .dot { stroke: var(--sun); stroke-width: 2.4; }
