@@ -336,7 +336,8 @@ export class Ground {
     });
   }
 
-  private material(tint = 1, rough = 1): THREE.MeshStandardMaterial {
+  /** The same soil for anything else that stands on it. */
+  material(tint = 1, rough = 1): THREE.MeshStandardMaterial {
     const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(this.spec.color).multiplyScalar(tint), roughness: 1, metalness: 0 });
     m.onBeforeCompile = (sh) => {
       sh.uniforms.uRough = { value: this.spec.rough * rough };

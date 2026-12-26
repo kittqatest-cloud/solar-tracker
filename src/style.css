@@ -504,6 +504,7 @@ body:has(#card:not([hidden])) #scalebar { margin-right: 356px; }
 .g-btn.main { background: var(--sun); border-color: var(--sun); color: #1a1206; min-height: 78px; }
 .g-btn.main span { color: #4a3208; }
 .g-btn:disabled { opacity: 0.45; }
+.g-btn.hot { background: var(--good, #7fdca4); border-color: #fff; box-shadow: 0 0 0 5px rgba(127, 220, 164, 0.35); }
 .g-card { position: absolute; left: 50%; bottom: calc(24px + var(--sab)); transform: translateX(-50%); width: min(460px, calc(100% - 24px)); max-height: calc(100dvh - 130px); overflow-y: auto; padding: 20px 22px; background: var(--solid); border: 1px solid var(--line); border-radius: 16px; pointer-events: auto; user-select: text; }
 .g-card h2 { font-size: 36px; margin-bottom: 8px; }
 @media (max-width: 620px) {

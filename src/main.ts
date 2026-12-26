@@ -29,6 +29,7 @@ import { MarsLanding } from "./marsLanding";
 import { VoyagerTour } from "./voyagerTour";
 import { Docking } from "./docking";
 import { PlanetHunt } from "./planetHunt";
+import { CometLanding } from "./cometLanding";
 import { TARGETS as STARS } from "./transit";
 import { foldOnSky, makeSheet } from "./sheets";
 import type { Game, GameHost } from "./stage";
@@ -1356,6 +1357,10 @@ async function main(): Promise<void> {
       moon: n("moonBest") ? `лучшая посадка: ${nf(1).format(n("moonBest"))} м/с` : "",
       mining: n("sampleGrams") ? `привезено ${nf(0).format(n("sampleGrams"))} г` : "",
       hubble: n("hubbleFixed") ? `починок: ${n("hubbleFixed")} из 5` : "",
+      comet: (() => {
+        const b = JSON.parse(localStorage.getItem("cometBest") ?? "null") as { touches: number; lit: boolean } | null;
+        return b ? `касаний: ${b.touches}, ${b.lit ? "на солнце" : "в тени"}` : "";
+      })(),
       hunt: found().length ? `планет найдено: ${found().length} из ${STARS.length}` : "",
       docking: localStorage.getItem("dockBest") ? `касание ${n("dockBest").toFixed(2).replace(".", ",")} м/с` : "",
       voyager: n("tourPlanets") ? (n("tourPlanets") > 3 ? "долетел до Нептуна" : `планет пройдено: ${n("tourPlanets")} из 4`) : "",
@@ -2247,7 +2252,7 @@ async function main(): Promise<void> {
 
   // ---------- missions ----------
 
-  type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris" | "mars" | "voyager" | "docking" | "hunt";
+  type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris" | "mars" | "voyager" | "docking" | "hunt" | "comet";
   const missionState = { moonManual: false, rock: "bennu", cleanTarget: 27386, cleanMethod: "arms" as CaptureMethod, hubble: "sm1", hubbleDone: new Set<string>(JSON.parse(localStorage.getItem("hubbleMissions") ?? "[]") as string[]), landing: "" as string, defendTarget: 0, probes: 5, years: 10, comp: false };
   const defendTargets = data.impacts.filter((o) => data.info.pdes.includes(o.des) && o.vis.length && (o.mass || o.diameter)).slice(0, 10);
   // start with a mid-size threat (100-400 m): big ones need too many probes for a first try
@@ -2268,6 +2273,7 @@ async function main(): Promise<void> {
     if (kind === "voyager") renderVoyager();
     if (kind === "docking") renderDocking();
     if (kind === "hunt") renderHunt();
+    if (kind === "comet") renderComet();
   }
 
   let satLayerOn = true;
@@ -2373,6 +2379,10 @@ async function main(): Promise<void> {
       if (best === null || r.missKm < Number(best)) localStorage.setItem("marsBest", r.missKm.toFixed(2));
     }, launchers.mars), () => openMission("mars")),
     ...Object.fromEntries(STARS.map((_, i) => [`hunt${i}`, () => hunt(i)])),
+    comet: () => play((host) => new CometLanding(host, (touches, lit) => {
+      const best = JSON.parse(localStorage.getItem("cometBest") ?? "null") as { touches: number; lit: boolean } | null;
+      if (!best || Number(lit) > Number(best.lit) || (lit === best.lit && touches < best.touches)) localStorage.setItem("cometBest", JSON.stringify({ touches, lit }));
+    }, launchers.comet), () => openMission("comet")),
     docking: () => play((host) => dock(host, false), () => openMission("docking")),
     dockingManual: () => play((host) => dock(host, true), () => openMission("docking")),
     voyager: () => play((host) => new VoyagerTour(host, (n) => {
@@ -2580,6 +2590,16 @@ async function main(): Promise<void> {
     }).join("");
     html += `<p class="secondary small">Звёзды и планеты настоящие. Чем дальше по списку, тем слабее сигнал.</p>`;
     cardBody.innerHTML = html;
+  }
+
+  function renderComet(): void {
+    cardBody.innerHTML = `<div class="kind">Миссия · Посадка на комету</div><h2>Зацепись за комету</h2>
+      <p>Комета Чурюмова — Герасименко похожа на резиновую уточку длиной четыре километра. Притяжения на ней почти нет: подпрыгнешь — и улетишь в космос.</p>
+      <div class="comp-row"><span class="step-n">1</span><div><b>Сбрось зонд с «Розетты»</b><div class="secondary small">Падать долго, комета вращается: целься туда, где место посадки окажется потом.</div></div></div>
+      <div class="comp-row"><span class="step-n">2</span><div><b>Подправь путь газом</b><div class="secondary small">Нужны ровный грунт и солнечный свет.</div></div></div>
+      <div class="comp-row"><span class="step-n">3</span><div><b>Выстрели гарпуном у самого грунта</b><div class="secondary small">Опоздаешь — зонд отскочит, как мячик.</div></div></div>
+      <div class="actions"><button data-launch="comet">Начать спуск</button></div>
+      <p class="secondary small">Так в 2014 году садился «Филы», первый аппарат на поверхности кометы. Общая форма кометы как на снимках, мелкие детали и скалы придуманы, время ускорено.</p>`;
   }
 
   const dock = (host: GameHost, manual: boolean) => new Docking(host, manual, (speed) => {
