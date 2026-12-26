@@ -114,6 +114,17 @@ export class GameUi {
     return b;
   }
 
+  /** New phase, new controls: drop the buttons and gauges. */
+  clear(): void {
+    this.el.querySelector(".g-right")!.replaceChildren();
+    this.el.querySelector(".g-gauges")!.replaceChildren();
+    this.keyMap.clear();
+    this.gauges.clear();
+  }
+  showStick(on: boolean): void {
+    this.el.querySelector<HTMLElement>(".g-left")!.style.visibility = on ? "" : "hidden";
+  }
+
   /** Read the stick once a frame. */
   poll(): void {
     const k = (...c: string[]) => (c.some((x) => this.keys.has(x)) ? 1 : 0);
@@ -174,7 +185,10 @@ export interface GroundSpec {
   boulderNear?: [number, number, number][]; // extra clusters: x, z, radius
   clear?: [number, number, number][]; // boulder-free patches: x, z, radius
   color: number;
+  /** A second soil, lying in patches hundreds of metres across. */
+  tone?: number;
   mountains?: number; // height of the hills on the horizon, m
+  settle?: boolean; // the far hills level out before the edge, for views from high above
   worldRadius: number; // the horizon drops away accordingly, m
   /** Strength of the small bumps and pits. */
   rough: number;
@@ -283,7 +297,7 @@ export class Ground {
       const s = (t: number) => Math.sign(t) * (Math.abs(t) * 0.12 + Math.abs(t) ** 3 * 0.88) * reach;
       const x = s(fp.getX(k)), z = s(fp.getZ(k)), d = Math.hypot(x, z);
       const e = Math.max(Math.abs(x), Math.abs(z)) / half; // under the detailed part it dives out of sight
-      const m = (spec.mountains ?? 0) * THREE.MathUtils.smoothstep(d, half * 1.6, reach * 0.55) * Math.max(0, fbm3((x / reach) * 6 + 3, 1, (z / reach) * 6, 5, spec.seed + 9) - 0.42) * 2.6;
+      const m = (spec.mountains ?? 0) * THREE.MathUtils.smoothstep(d, half * 1.6, reach * 0.55) * Math.max(0, fbm3((x / reach) * 6 + 3, 1, (z / reach) * 6, 5, spec.seed + 9) - 0.42) * 2.6 * (spec.settle ? 1 - THREE.MathUtils.smoothstep(d, reach * 0.55, reach * 0.95) : 1);
       fp.setXYZ(k, x, (e < 0.7 ? -half * 0.12 : e < 1 ? -half * 0.003 : 0) + m - drop(d), z);
     }
     far.computeVertexNormals();
@@ -326,9 +340,11 @@ export class Ground {
     const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(this.spec.color).multiplyScalar(tint), roughness: 1, metalness: 0 });
     m.onBeforeCompile = (sh) => {
       sh.uniforms.uRough = { value: this.spec.rough * rough };
+      sh.uniforms.uTone = { value: new THREE.Color(this.spec.tone ?? this.spec.color).multiplyScalar(tint) };
       sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vW;").replace("#include <project_vertex>", "#include <project_vertex>\nvec4 wp = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\nwp = instanceMatrix * wp;\n#endif\nvW = (modelMatrix * wp).xyz;");
-      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>\nvarying vec3 vW; uniform float uRough;${detailGlsl}`)
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>\nvarying vec3 vW; uniform float uRough; uniform vec3 uTone;${detailGlsl}`)
         .replace("#include <color_fragment>", `#include <color_fragment>
+  diffuseColor.rgb = mix(diffuseColor.rgb, uTone, smoothstep(0.38, 0.62, gn(vW.xz * 0.0011 + 3.0) * 0.55 + gn(vW.xz * 0.0047) * 0.3 + gn(vW.xz * 0.021) * 0.15));
   { float t = gn(vW.xz * 0.012) * 0.5 + gn(vW.xz * 0.05 + 7.0) * 0.3 + gn(vW.xz * 1.7) * 0.2; diffuseColor.rgb *= 0.78 + 0.44 * t; }`)
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
   { float px = max(length(dFdx(vW)), length(dFdy(vW))), e = clamp(px * 0.7, 0.02, 1.5);

@@ -27,6 +27,8 @@ export const MODEL_FILES: Record<string, string> = {
   lm: "lm.glb",
   astronaut: "astronaut.glb",
   osirisrex: "osirisrex.glb",
+  perseverance: "perseverance.glb",
+  rosetta: "rosetta.glb",
   // drawn in code (src/procModels.ts) after the real spacecraft
   ...Object.fromEntries(PROCEDURAL_IDS.map((id) => [id, `proc:${id}`])),
 };

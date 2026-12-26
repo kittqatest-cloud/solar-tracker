@@ -35,3 +35,4 @@ images and drawings.
 (https://www.esa.int/ESA_Multimedia/Images/2025/01/The_best_Milky_Way_map_by_Gaia).
 Split into starlight and dust by `data/prepare_galaxy.py` for the volumetric galaxy of the start screen; the derived files keep the same licence. Names of the spiral arms and the scale come from ESA's labelled copy of the map.
 - lm.glb (Apollo Lunar Module), astronaut.glb, osirisrex.glb: NASA 3D Resources, public domain, compressed
+- perseverance.glb (Mars 2020 Perseverance Rover), rosetta.glb (Rosetta): NASA 3D Resources, simplified and compressed

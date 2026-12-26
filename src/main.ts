@@ -25,6 +25,7 @@ import { DERELICTS_FALLBACK } from "./derelictsFallback";
 import { MoonLanding, SITES } from "./moonLanding";
 import { AsteroidSample, ROCKS } from "./asteroidSample";
 import { HubbleRepair } from "./hubbleRepair";
+import { MarsLanding } from "./marsLanding";
 import type { Game, GameHost } from "./stage";
 import {
   AU_KM, dateFromJd, diameterFromH, distance, jdFromDate, K_GAUSS, LD_AU, orbitPath, periodDays,
@@ -1349,6 +1350,7 @@ async function main(): Promise<void> {
       moon: n("moonBest") ? `лучшая посадка: ${nf(1).format(n("moonBest"))} м/с` : "",
       mining: n("sampleGrams") ? `привезено ${nf(0).format(n("sampleGrams"))} г` : "",
       hubble: n("hubbleFixed") ? `починок: ${n("hubbleFixed")} из 5` : "",
+      mars: localStorage.getItem("marsBest") !== null ? `лучший промах: ${nf(1).format(n("marsBest"))} км` : "",
     };
     document.querySelectorAll<HTMLElement>("[data-score]").forEach((e) => (e.textContent = text[e.dataset.score!] ?? ""));
   }
@@ -2227,7 +2229,7 @@ async function main(): Promise<void> {
 
   // ---------- missions ----------
 
-  type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris";
+  type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris" | "mars";
   const missionState = { moonManual: false, rock: "bennu", cleanTarget: 27386, cleanMethod: "arms" as CaptureMethod, hubble: "sm1", hubbleDone: new Set<string>(JSON.parse(localStorage.getItem("hubbleMissions") ?? "[]") as string[]), landing: "" as string, defendTarget: 0, probes: 5, years: 10, comp: false };
   const defendTargets = data.impacts.filter((o) => data.info.pdes.includes(o.des) && o.vis.length && (o.mass || o.diameter)).slice(0, 10);
   // start with a mid-size threat (100-400 m): big ones need too many probes for a first try
@@ -2244,6 +2246,7 @@ async function main(): Promise<void> {
     if (kind === "moon") renderMoon();
     if (kind === "mining") renderMining();
     if (kind === "debris") renderDebris();
+    if (kind === "mars") renderMars();
   }
 
   let satLayerOn = true;
@@ -2341,6 +2344,14 @@ async function main(): Promise<void> {
       if (speed < best) localStorage.setItem("moonBest", String(Math.max(0.1, speed)));
     }, launchMoon), () => openMission("moon"));
   }
+
+  /** Buttons with data-launch start these. */
+  const launchers: Record<string, () => void> = {
+    mars: () => play((host) => new MarsLanding(host, (r) => {
+      const best = localStorage.getItem("marsBest");
+      if (best === null || r.missKm < Number(best)) localStorage.setItem("marsBest", r.missKm.toFixed(2));
+    }, launchers.mars), () => openMission("mars")),
+  };
 
   function launchSample(): void {
     const rock = ROCKS.find((x) => x.id === missionState.rock) ?? ROCKS[0];
@@ -2515,6 +2526,20 @@ async function main(): Promise<void> {
     cardBody.innerHTML = html;
   }
 
+  function renderMars(): void {
+    let html = `<div class="kind">Миссия · Посадка на Марс</div><h2>Семь минут ужаса</h2>`;
+    html += `<p>Капсула с марсоходом влетает в атмосферу Марса на скорости 19 тысяч км/ч. Через семь минут она должна стоять на месте. В игре это около трёх минут, и всё нужно сделать вовремя.</p>`;
+    html += [
+      ["Вход", "Наклоняй раскалённую капсулу и веди её к цели."],
+      ["Парашют", "Раскрой его, когда скорость станет зелёной. Раньше порвётся, позже не хватит высоты."],
+      ["Щит и двигатели", "Сбрось тепловой щит, отцепись от парашюта и найди место без камней."],
+      ["Небесный кран", "Опусти марсоход на тросах и отрежь их, как только колёса коснутся грунта."],
+    ].map(([a, b], i) => `<div class="comp-row"><span class="step-n">${i + 1}</span><div><b>${a}</b><div class="secondary small">${b}</div></div></div>`).join("");
+    html += `<div class="actions"><button data-launch="mars">Начать посадку</button></div>`;
+    html += `<p class="secondary small">Так сели Curiosity в 2012 году и Perseverance в 2021-м. Парашюта на Марсе мало: воздух там в сто раз реже земного. А двигатели слишком близко к грунту подняли бы камни, поэтому марсоход опускают на тросах.</p>`;
+    cardBody.innerHTML = html;
+  }
+
   function flyToLanding(l: Landing): void {
     missionState.landing = l.id;
     renderMoon();
@@ -2591,6 +2616,8 @@ async function main(): Promise<void> {
     const mm = pick("[data-moon-mode]");
     if (mm) { missionState.moonManual = mm.dataset.moonMode === "1"; renderMoon(); }
     if (pick("[data-moon-go]")) launchMoon();
+    const go = pick("[data-launch]");
+    if (go) launchers[go.dataset.launch!]();
     const rk = pick("[data-rock]");
     if (rk) { missionState.rock = rk.dataset.rock!; renderMining(); }
     if (pick("[data-rock-go]")) launchSample();

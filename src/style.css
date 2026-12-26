@@ -409,6 +409,14 @@ body:has(#card:not([hidden])) #scalebar { margin-right: 356px; }
 .g-stick::after { content: ""; position: absolute; inset: 14px auto 14px 50%; width: 1px; background: rgba(150, 180, 235, 0.25); }
 .g-stick i { position: absolute; z-index: 1; left: 50%; top: 50%; width: 62px; height: 62px; margin: -31px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #dfe8f8, #7f93b5 75%); box-shadow: 0 4px 14px #0008; }
 .g-stick span { position: absolute; left: 0; right: 0; bottom: 100%; text-align: center; font-size: 12.5px; color: #c9d3e6; text-shadow: 0 1px 4px #000; margin-bottom: 6px; }
+.g-map { position: absolute; left: 176px; bottom: 0; width: 128px; padding: 6px; border-radius: 14px; background: rgba(13, 18, 28, 0.6); border: 1.5px solid rgba(150, 180, 235, 0.3); text-align: center; font-size: 12px; color: #c9d3e6; }
+.g-map svg { display: block; width: 100%; fill: none; stroke: rgba(150, 180, 235, 0.35); }
+.g-map .goal { stroke: var(--ok); stroke-width: 1.5; }
+.g-map .dot { stroke: var(--sun); stroke-width: 2.4; }
+.g-map[data-state="good"] .dot { stroke: var(--ok); }
+.g-map[data-state="bad"] .dot { stroke: var(--danger); }
+.g-map[hidden] { display: none; }
+.step-n { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--line); color: var(--sun); font: 640 14px/1 var(--figures); }
 .g-btn { width: 116px; min-height: 66px; padding: 8px; border-radius: 14px; background: rgba(20, 28, 44, 0.86); border: 1.5px solid rgba(150, 180, 235, 0.4); display: grid; justify-items: center; align-content: center; gap: 3px; touch-action: none; }
 #game .g-btn:not(.main):is(:hover, :focus) { background: rgba(20, 28, 44, 0.86); }
 #game .g-btn:not(.main):active { background: #2c4468; }
@@ -510,3 +518,12 @@ body:has(#card:not([hidden])) #scalebar { margin-right: 356px; }
 #pale-dot figcaption { color: #ffd08a; font-size: 14px; }
 #pale-dot .pd-note { position: absolute; z-index: 1; left: 0; right: 0; bottom: calc(16px + var(--sab)); text-align: center; font-size: 12px; color: #98a5bd; padding: 0 16px; }
 @keyframes pd-in { to { opacity: 1; } }
+
+/* hands-on missions on an upright phone */
+.g-gauges:empty { display: none; }
+@media (max-width: 600px) {
+  .g-gauge:nth-child(1):nth-last-child(4) ~ .g-gauge b, .g-gauge:nth-child(1):nth-last-child(4) b { font-size: 21px; }
+  .g-gauge:nth-child(1):nth-last-child(4) ~ .g-gauge, .g-gauge:nth-child(1):nth-last-child(4) { padding: 7px 6px 8px; flex: 1 1 auto; }
+  .g-gauge:nth-child(1):nth-last-child(4) ~ .g-gauge i, .g-gauge:nth-child(1):nth-last-child(4) i { font-size: 11px; margin-left: 2px; }
+  .g-map { left: 0; bottom: calc(100% + 34px); width: 104px; }
+}

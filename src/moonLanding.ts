@@ -258,7 +258,7 @@ float h2(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); 
 float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1,0)), f.x), mix(h2(i + vec2(0,1)), h2(i + vec2(1,1)), f.x), f.y); }`;
 
 /** Hypergolic exhaust in vacuum: nearly invisible, a faint warm haze below the bell. */
-function flameMaterial(): THREE.ShaderMaterial {
+export function flameMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: { uPower: { value: 0 }, uTime: { value: 0 } },
     vertexShader: `${HEAD_V}
@@ -278,22 +278,22 @@ void main() {
 }
 
 /** Dust racing outwards along the ground in straight streaks: no air, so it never billows. */
-function dustMaterial(): THREE.ShaderMaterial {
+export function dustMaterial(color = new THREE.Color(0.6, 0.575, 0.54)): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: { uPower: { value: 0 }, uTime: { value: 0 } },
+    uniforms: { uPower: { value: 0 }, uTime: { value: 0 }, uColor: { value: color } },
     vertexShader: `${HEAD_V}
 varying vec2 vP;
 void main() { vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 #include <logdepthbuf_vertex>
 }`,
     fragmentShader: `${HEAD_F}
-uniform float uPower, uTime; varying vec2 vP;${N2}
+uniform float uPower, uTime; uniform vec3 uColor; varying vec2 vP;${N2}
 void main() {
 #include <logdepthbuf_fragment>
   float r = length(vP), a = atan(vP.y, vP.x);
   float s = n2(vec2(a * 26.0, r * 5.0 - uTime * 5.5)) * 0.6 + n2(vec2(a * 70.0 + 9.0, r * 9.0 - uTime * 9.0)) * 0.4;
   float f = smoothstep(0.03, 0.16, r) * pow(1.0 - r, 1.5) * smoothstep(0.3, 0.8, s) * uPower;
-  gl_FragColor = vec4(vec3(0.6, 0.575, 0.54), f * 0.75);
+  gl_FragColor = vec4(uColor, f * 0.75);
   #include <colorspace_fragment>
 }`,
     transparent: true, depthWrite: false, side: THREE.DoubleSide,
