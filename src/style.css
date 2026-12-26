@@ -473,6 +473,19 @@ body:has(#card:not([hidden])) #scalebar { margin-right: 356px; }
 .g-map svg { display: block; width: 100%; fill: none; stroke: rgba(150, 180, 235, 0.35); }
 .g-map .disc { fill: rgba(255, 192, 97, 0.35); stroke: var(--sun); }
 .g-tag { position: absolute; left: 0; top: 0; font-size: 13px; color: #d7e1f3; text-shadow: 0 1px 4px #000, 0 0 8px #000; white-space: nowrap; pointer-events: none; transition: opacity 0.3s; }
+.g-hunt { position: absolute; left: 50%; bottom: calc(14px + var(--sab)); transform: translateX(-50%); width: min(860px, calc(100% - 24px)); padding: 14px 16px 16px; background: var(--solid); border: 1px solid var(--line); border-radius: 16px; pointer-events: auto; }
+.g-hunt p { margin: 0 0 8px; color: var(--secondary); font-size: 13.5px; }
+.g-hunt p b { display: block; color: var(--text); font-size: 15px; font-weight: 600; }
+.g-hunt canvas { display: block; width: 100%; height: clamp(120px, 26vh, 230px); touch-action: none; cursor: crosshair; border-radius: 9px; background: rgba(0, 0, 0, 0.35); }
+.g-hunt .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0; }
+.g-hunt .actions:not(:empty) { margin-top: 12px; }
+.g-hunt .actions input { flex: 1; min-width: 150px; }
+.g-hunt output { min-width: 86px; }
+.g-hunt output b { font: 640 24px/1 var(--figures); }
+.g-hunt .zone { position: relative; height: 74px; border-radius: 9px; overflow: hidden; background: rgba(0, 0, 0, 0.35); }
+.zone i { position: absolute; top: 0; bottom: 0; }
+.zone u { position: absolute; left: 5%; top: 50%; width: 38px; height: 38px; margin: -19px 0 0 -14px; border-radius: 50%; }
+.zone s { position: absolute; top: 50%; width: 16px; height: 16px; margin: -8px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.22); }
 .g-sight { position: absolute; left: 50%; top: 50%; width: min(64vw, 64vh); transform: translate(-50%, -50%); pointer-events: none; }
 .g-sight svg { display: block; width: 100%; overflow: visible; fill: none; stroke: rgba(127, 220, 164, 0.75); stroke-width: 0.9; }
 .g-sight .now { stroke: var(--sun); }

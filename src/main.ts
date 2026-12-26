@@ -28,6 +28,8 @@ import { HubbleRepair } from "./hubbleRepair";
 import { MarsLanding } from "./marsLanding";
 import { VoyagerTour } from "./voyagerTour";
 import { Docking } from "./docking";
+import { PlanetHunt } from "./planetHunt";
+import { TARGETS as STARS } from "./transit";
 import { foldOnSky, makeSheet } from "./sheets";
 import type { Game, GameHost } from "./stage";
 import {
@@ -1354,6 +1356,7 @@ async function main(): Promise<void> {
       moon: n("moonBest") ? `лучшая посадка: ${nf(1).format(n("moonBest"))} м/с` : "",
       mining: n("sampleGrams") ? `привезено ${nf(0).format(n("sampleGrams"))} г` : "",
       hubble: n("hubbleFixed") ? `починок: ${n("hubbleFixed")} из 5` : "",
+      hunt: found().length ? `планет найдено: ${found().length} из ${STARS.length}` : "",
       docking: localStorage.getItem("dockBest") ? `касание ${n("dockBest").toFixed(2).replace(".", ",")} м/с` : "",
       voyager: n("tourPlanets") ? (n("tourPlanets") > 3 ? "долетел до Нептуна" : `планет пройдено: ${n("tourPlanets")} из 4`) : "",
       mars: localStorage.getItem("marsBest") !== null ? `лучший промах: ${nf(1).format(n("marsBest"))} км` : "",
@@ -2244,7 +2247,7 @@ async function main(): Promise<void> {
 
   // ---------- missions ----------
 
-  type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris" | "mars" | "voyager" | "docking";
+  type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris" | "mars" | "voyager" | "docking" | "hunt";
   const missionState = { moonManual: false, rock: "bennu", cleanTarget: 27386, cleanMethod: "arms" as CaptureMethod, hubble: "sm1", hubbleDone: new Set<string>(JSON.parse(localStorage.getItem("hubbleMissions") ?? "[]") as string[]), landing: "" as string, defendTarget: 0, probes: 5, years: 10, comp: false };
   const defendTargets = data.impacts.filter((o) => data.info.pdes.includes(o.des) && o.vis.length && (o.mass || o.diameter)).slice(0, 10);
   // start with a mid-size threat (100-400 m): big ones need too many probes for a first try
@@ -2264,6 +2267,7 @@ async function main(): Promise<void> {
     if (kind === "mars") renderMars();
     if (kind === "voyager") renderVoyager();
     if (kind === "docking") renderDocking();
+    if (kind === "hunt") renderHunt();
   }
 
   let satLayerOn = true;
@@ -2368,6 +2372,7 @@ async function main(): Promise<void> {
       const best = localStorage.getItem("marsBest");
       if (best === null || r.missKm < Number(best)) localStorage.setItem("marsBest", r.missKm.toFixed(2));
     }, launchers.mars), () => openMission("mars")),
+    ...Object.fromEntries(STARS.map((_, i) => [`hunt${i}`, () => hunt(i)])),
     docking: () => play((host) => dock(host, false), () => openMission("docking")),
     dockingManual: () => play((host) => dock(host, true), () => openMission("docking")),
     voyager: () => play((host) => new VoyagerTour(host, (n) => {
@@ -2559,6 +2564,21 @@ async function main(): Promise<void> {
     ].map(([a, b], i) => `<div class="comp-row"><span class="step-n">${i + 1}</span><div><b>${a}</b><div class="secondary small">${b}</div></div></div>`).join("");
     html += `<div class="actions"><button data-launch="mars">Начать посадку</button></div>`;
     html += `<p class="secondary small">Так сели Curiosity в 2012 году и Perseverance в 2021-м. Парашюта на Марсе мало: воздух там в сто раз реже земного. А двигатели слишком близко к грунту подняли бы камни, поэтому марсоход опускают на тросах.</p>`;
+    cardBody.innerHTML = html;
+  }
+
+  const found = (): string[] => JSON.parse(localStorage.getItem("huntFound") ?? "[]");
+  const hunt = (i: number) => play((host) => new PlanetHunt(host, i, (id) => {
+    localStorage.setItem("huntFound", JSON.stringify([...new Set([...found(), id])]));
+  }, hunt), () => openMission("hunt"));
+  function renderHunt(): void {
+    let html = `<div class="kind">Миссия · Охота за чужими планетами</div><h2>Поймай тень планеты</h2>`;
+    html += `<p>Планеты у других звёзд почти никогда не видно. Но если планета проходит перед своей звездой, та на пару часов чуть тускнеет. Так нашли тысячи миров.</p>`;
+    html += STARS.map((t, i) => {
+      const done = found().includes(t.id);
+      return `<div class="comp-row"><span class="step-n">${done ? "✓" : i + 1}</span><div><b>${done ? t.name : `Звезда ${i + 1}`}</b><div class="secondary small">${done ? `${t.size}` : t.star}</div></div><button data-launch="hunt${i}"${i === Math.max(0, STARS.findIndex((x) => !found().includes(x.id))) ? "" : ' class="ghost"'}>Смотреть</button></div>`;
+    }).join("");
+    html += `<p class="secondary small">Звёзды и планеты настоящие. Чем дальше по списку, тем слабее сигнал.</p>`;
     cardBody.innerHTML = html;
   }
 
