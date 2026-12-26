@@ -27,6 +27,7 @@ import { AsteroidSample, ROCKS } from "./asteroidSample";
 import { HubbleRepair } from "./hubbleRepair";
 import { MarsLanding } from "./marsLanding";
 import { VoyagerTour } from "./voyagerTour";
+import { foldOnSky, makeSheet } from "./sheets";
 import type { Game, GameHost } from "./stage";
 import {
   AU_KM, dateFromJd, diameterFromH, distance, jdFromDate, K_GAUSS, LD_AU, orbitPath, periodDays,
@@ -312,6 +313,7 @@ async function main(): Promise<void> {
   scene.add(grid);
 
   // phones and touch tablets: sections along the bottom, sheets instead of side panels (see style.css)
+  const flatPhone = window.matchMedia("(max-height: 500px) and (max-width: 1000px)"); // a phone on its side
   const compactLayout = window.matchMedia("(max-width: 900px), (pointer: coarse) and (max-width: 1400px)");
   const bodies: Body[] = [];
   const planetVisuals = new Map<string, PlanetVisual>();
@@ -1160,9 +1162,9 @@ async function main(): Promise<void> {
     }
   });
   $("#card-close").addEventListener("click", () => (playback ? stopPlayback() : cleanup ? leaveCleanup() : select(null)));
-  $("#card-min").addEventListener("click", () => card.classList.toggle("min"));
-  // a card that opens again opens unfolded
-  new MutationObserver(() => { if (!card.hidden) card.classList.remove("min"); }).observe(card, { attributes: true, attributeFilter: ["hidden"] });
+  makeSheet(card, [card.querySelector<HTMLElement>(".grip")!], () => compactLayout.matches);
+  makeSheet($("#panel"), [$("#panel").querySelector<HTMLElement>(".grip")!, $("#panel").querySelector<HTMLElement>(".p-head")!], () => compactLayout.matches);
+  foldOnSky(renderer.domElement, [card, $("#panel")], () => compactLayout.matches);
 
   // ---------- picking ----------
 
@@ -1534,12 +1536,17 @@ async function main(): Promise<void> {
       : '<svg viewBox="0 0 16 16" width="16" height="16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>';
     revBtn.classList.toggle("active", state.reverse);
     $("#clock").classList.toggle("paused", !state.playing);
+    $("#btn-time span").textContent = speedSel.selectedIndex === 0 && !state.reverse ? "" : `${state.reverse ? "−" : ""}${speedSel.options[speedSel.selectedIndex].text}`;
   }
   speedSel.addEventListener("change", () => setSpeed(Number(speedSel.value)));
   const stepSpeed = (d: number) => {
     const i = Math.min(speedSel.options.length - 1, Math.max(0, speedSel.selectedIndex + d));
     setSpeed(Number(speedSel.options[i].value));
   };
+  $("#btn-time").addEventListener("click", () => {
+    const open = $("#clock").classList.toggle("open");
+    $("#btn-time").setAttribute("aria-expanded", String(open));
+  });
   $("#btn-slower").addEventListener("click", () => stepSpeed(-1));
   $("#btn-faster").addEventListener("click", () => stepSpeed(1));
   $("#inp-date").addEventListener("click", (e) => (e.currentTarget as HTMLInputElement).showPicker?.());
@@ -1584,12 +1591,15 @@ async function main(): Promise<void> {
   });
   updateTimeUi();
 
-  window.addEventListener("resize", () => {
+  const fitWindow = () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
     labels.setSize(window.innerWidth, window.innerHeight);
-  });
+  };
+  window.addEventListener("resize", fitWindow);
+  // an iPhone reports the old size for a moment after it is turned
+  window.addEventListener("orientationchange", () => { for (const ms of [120, 450]) setTimeout(() => window.dispatchEvent(new Event("resize")), ms); });
 
   // ---------- HUD: scale bar & readout ----------
 
@@ -1704,7 +1714,8 @@ async function main(): Promise<void> {
     const h = window.innerHeight;
     let left = 0, right = w, top = 0, bottom = h;
     const dockBox = $("#dock").getBoundingClientRect(), clockBox = $("#clock").getBoundingClientRect();
-    if (compactLayout.matches) {
+    if (flatPhone.matches) left = dockBox.right;
+    else if (compactLayout.matches) {
       top = clockBox.bottom;
       bottom = dockBox.top;
     } else {
@@ -3011,7 +3022,9 @@ async function main(): Promise<void> {
     $("#utc-time").textContent = `${pad(now_.getUTCHours())}:${pad(now_.getUTCMinutes())}:${pad(now_.getUTCSeconds())}`;
     if (now - hudTimer > 200) {
       hudTimer = now;
-      $("#utc-date").textContent = `${dateFromJd(jd).toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })} · UTC`;
+      $("#utc-date").textContent = window.innerWidth < 700 || flatPhone.matches
+        ? dateFromJd(jd).toLocaleDateString("ru-RU", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).replace(" г.", "")
+        : `${dateFromJd(jd).toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })} · UTC`;
       $("#local").textContent = `У тебя ${dateFromJd(jd).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}`;
       updateHud();
       if (sel && now - cardTimer > 250) {

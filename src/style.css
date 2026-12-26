@@ -33,6 +33,7 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } /* or an iPhone enlarges some of the text once it has been turned */
 html, body {
   margin: 0; height: 100%; overflow: hidden;
   background: var(--bg); color: var(--text);
@@ -352,17 +353,29 @@ body:has(#card:not([hidden])) #scalebar { margin-right: 356px; }
   #panel, #card {
     top: auto; left: 0; right: 0; width: auto; bottom: calc(var(--dock) + var(--sab)); max-height: 58dvh; border-radius: 16px 16px 0 0; border-width: 1px 0 0; animation-name: sheet-in;
   }
-  #card { max-height: 50dvh; padding-top: 24px; }
+  #panel { max-height: 58dvh; }
+  #card { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+  #card-body { overflow-y: auto; overscroll-behavior: contain; min-height: 0; padding: 0 18px 18px; }
+  #card-close { top: 14px; }
+  :is(#panel, #card) { transition: max-height 0.22s ease-out; }
+  :is(#panel, #card).drag { transition: none; }
+  :is(#panel, #card)[data-size="half"] { max-height: 42dvh; }
+  :is(#panel, #card)[data-size="full"] { max-height: calc(100dvh - var(--dock) - var(--sat) - var(--sab) - 72px); }
+  #panel[data-size="fold"] { max-height: 62px; }
+  #card[data-size="fold"] { max-height: 82px; }
+  [data-size="fold"] > :is(#panel-body, #card-body) { overflow: hidden; }
   @keyframes sheet-in { from { transform: translateY(24px); opacity: 0.4; } }
   .tab-open #card { display: none; }
   body:has(#card:not([hidden])) #scalebar { margin-right: 0; }
   body:has(#card:not([hidden])) #hud-bottom, .tab-open #hud-bottom { display: none; }
-  /* a handle on the sheet: tap to fold it down to its title and free the sky */
-  #card-min { display: block; position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 100px; height: 24px; padding: 0; background: none; border: 0; }
-  #card-min span { display: block; width: 44px; height: 5px; margin: 8px auto 0; border-radius: 3px; background: rgba(150, 180, 235, 0.4); }
-  #card.min { max-height: 96px; overflow: hidden; }
+  /* a handle on the sheet: drag it, or tap to fold the sheet down to its title (sheets.ts) */
+  .grip { display: block; flex: none; width: 100%; height: 22px; padding: 0; background: none !important; border: 0; touch-action: none; }
+  .grip span { display: block; width: 44px; height: 5px; margin: 0 auto; border-radius: 3px; background: rgba(150, 180, 235, 0.4); }
+  .p-head { touch-action: none; padding: 0 12px 6px 18px; }
+  .p-head h2 { font-size: 25px; }
+  #btn-time { display: none; }
   #hud-bottom { left: calc(14px + var(--sal)); right: calc(14px + var(--sar)); bottom: calc(var(--dock) + 12px + var(--sab)); }
-  #scenario-bar { top: auto; bottom: calc(50dvh + var(--dock) + var(--sab) + 8px); left: 8px; right: 8px; transform: none; min-width: 0; max-width: none; }
+  #scenario-bar { top: auto; bottom: calc(42dvh + var(--dock) + var(--sab) + 8px); left: 8px; right: 8px; transform: none; min-width: 0; max-width: none; }
 }
 /* tablets: room for sheets side by side */
 @media (pointer: coarse) and (min-width: 700px) and (max-width: 1400px), (min-width: 700px) and (max-width: 900px) {
@@ -370,14 +383,61 @@ body:has(#card:not([hidden])) #scalebar { margin-right: 356px; }
   #panel, #card { width: 380px; border-width: 1px; border-radius: 16px; bottom: calc(var(--dock) + var(--sab) + 10px); max-height: 62dvh; }
   #panel { right: auto; left: calc(10px + var(--sal)); }
   #card { left: auto; right: calc(10px + var(--sar)); }
-  .transport { grid-column: auto; grid-row: 1; }
+  .ck-time { grid-column: 1; grid-row: 1; }
+  .transport { grid-column: 2; grid-row: 1; }
   .speed { flex: none; }
   .speed select { width: 112px; flex: none; }
   #btn-sound { grid-column: 3; }
   #clock { grid-template-columns: 1fr auto auto; }
   #scenario-bar { left: 50%; right: auto; transform: translateX(-50%); bottom: calc(var(--dock) + var(--sab) + 12px); }
 }
-@media (pointer: coarse) and (min-width: 1000px) and (max-width: 1400px) { .tab-open #card { display: block; } }
+@media (pointer: coarse) and (min-width: 1000px) and (max-width: 1400px) { .tab-open #card { display: flex; } }
+/* phones: the clock is one line, the speed opens under it */
+@media (max-width: 699px) {
+  :root { --dock: 56px; }
+  #dock { padding: 3px 6px calc(2px + max(0px, var(--sab) - 8px)); }
+  #dock button { padding: 6px 0 5px; }
+  #dock button svg { width: 22px; height: 22px; }
+  #clock { grid-template-columns: 1fr repeat(3, auto); gap: 6px; padding: 5px 6px 5px 12px; }
+  .ck-time { gap: 9px; }
+  #utc-time { font-size: 27px; }
+  .ck-date { font-size: 11.5px; line-height: 1.25; }
+  .transport { display: contents; }
+  #clock .icon, #btn-play { width: 36px; height: 36px; }
+  #btn-now { position: absolute; top: calc(100% + 7px); right: 0; height: 34px; font-size: 13px; border-radius: 17px; padding-inline: 14px; }
+  #btn-play { order: 2; }
+  #btn-time { order: 3; display: inline-flex; align-items: center; gap: 5px; height: 36px; padding: 0 10px; font-size: 13px; white-space: nowrap; }
+  #btn-time[aria-expanded="true"] svg { transform: rotate(180deg); }
+  #btn-sound { order: 4; grid-row: auto; grid-column: auto; }
+  #btn-reverse, .speed { display: none; }
+  #clock.open #btn-reverse { display: inline-grid; order: 5; grid-row: 2; grid-column: 1; }
+  #clock.open .speed { display: flex; order: 6; grid-row: 2; grid-column: 1 / -1; margin-left: 42px; height: 36px; }
+}
+/* a phone on its side: sections on the left edge, sheets full height, the clock below */
+@media (max-height: 500px) and (max-width: 1000px) {
+  :root { --dock: 64px; }
+  #dock { top: 0; bottom: 0; left: 0; right: auto; width: calc(var(--dock) + var(--sal)); flex-direction: column; gap: 0; border-width: 0 1px 0 0; padding: 4px 2px calc(4px + var(--sab)) calc(2px + var(--sal)); }
+  #dock button { flex: 1; max-height: 70px; width: 100%; padding: 4px 0; font-size: 10.5px; align-content: center; }
+  #dock button svg { width: 21px; height: 21px; }
+  #clock { top: auto; bottom: calc(8px + var(--sab)); left: calc(var(--dock) + var(--sal) + 8px); right: auto; grid-template-columns: auto auto auto; padding: 5px 8px 5px 14px; }
+  .ck-time { grid-column: 1; grid-row: 1; }
+  .transport { grid-column: 2; grid-row: 1; }
+  #utc-time { font-size: 26px; }
+  #btn-reverse, .speed button { display: none; }
+  .speed { flex: none; }
+  .speed select { width: 92px; flex: none; }
+  #btn-now { position: absolute; bottom: calc(100% + 7px); left: 0; height: 34px; border-radius: 17px; padding-inline: 14px; }
+  #btn-sound { grid-column: 3; }
+  .tab-open #clock, .tab-open #hud-bottom, #hud-bottom { display: none; }
+  #panel, #panel[data-size] { left: calc(var(--dock) + var(--sal)); right: auto; top: 0; bottom: 0; width: 340px; max-height: none; border-width: 0 1px 0 0; border-radius: 0; }
+  #panel .grip { height: 8px; visibility: hidden; }
+  #card { left: auto; right: calc(8px + var(--sar)); top: 8px; bottom: auto; width: 320px; border-width: 1px; border-radius: 14px; }
+  #card[data-size="half"], #card[data-size="full"] { max-height: calc(100dvh - 16px - var(--sab)); }
+  .tab-open #card { display: flex; }
+  #scenario-bar { top: 8px; bottom: auto; left: calc(var(--dock) + var(--sal) + 8px); right: auto; transform: none; min-width: 0; max-width: 300px; }
+}
+/* opened from the Home Screen an iPhone leaves the page shorter than the screen by the status bar */
+@media (display-mode: standalone) and (orientation: portrait) { html { min-height: calc(100% + var(--sat)); } }
 @media (hover: hover) and (min-width: 901px) { .only-mobile { display: none; } }
 @media (min-width: 1401px) { .only-mobile { display: none; } }
 @media (max-width: 360px) { .ck-date #local { display: none; } }

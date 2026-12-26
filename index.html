@@ -28,7 +28,7 @@
     </nav>
 
     <aside id="panel" hidden>
-      <div class="p-head"><h2 id="panel-title"></h2><button id="panel-close" class="icon" title="Свернуть" aria-label="Свернуть панель"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></button></div>
+      <button class="grip only-mobile" title="Свернуть или развернуть" aria-label="Свернуть или развернуть панель"><span></span></button><div class="p-head"><h2 id="panel-title"></h2><button id="panel-close" class="icon" title="Свернуть" aria-label="Свернуть панель"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg></button></div>
       <div id="panel-body">
 
       <section data-pane="places">
@@ -158,6 +158,7 @@
           </select>
           <button id="btn-faster" title="Быстрее" aria-label="Быстрее"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 8h9M8 3.500v9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
         </div>
+        <button id="btn-time" class="only-mobile" aria-expanded="false" aria-label="Скорость времени"><span></span><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m3.500 6 4.500 4.500L12.500 6" stroke="currentColor" stroke-width="1.600" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <button id="btn-now" title="Вернуться в настоящее">Сейчас</button>
       </div>
       <div class="ck-note"><span id="time-offset" hidden></span><span id="accuracy-note" hidden>Дата далеко от сегодняшней: положения приблизительные</span></div>
@@ -165,7 +166,7 @@
     </div>
 
     <aside id="card" hidden>
-      <button id="card-min" class="only-mobile" title="Свернуть" aria-label="Свернуть или развернуть карточку"><span></span></button>
+      <button class="grip only-mobile" title="Свернуть или развернуть" aria-label="Свернуть или развернуть карточку"><span></span></button>
       <button id="card-close" class="icon" title="Закрыть" aria-label="Закрыть">
         <svg viewBox="0 0 16 16" width="14" height="14"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
       </button>
