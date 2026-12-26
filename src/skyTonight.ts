@@ -340,7 +340,7 @@ function canvas(w: number, h: number, draw: (g: CanvasRenderingContext2D) => voi
   return t;
 }
 /** `size`: height of the letters, degrees or so. */
-function text(s: string, color: string, size: number): THREE.Sprite {
+export function text(s: string, color: string, size: number): THREE.Sprite {
   const font = "600 44px 'Golos Text Variable', sans-serif", probe = document.createElement("canvas").getContext("2d")!;
   probe.font = font;
   const w = Math.ceil(probe.measureText(s).width) + 24;
@@ -353,7 +353,7 @@ function text(s: string, color: string, size: number): THREE.Sprite {
   t.renderOrder = 4;
   return t;
 }
-const blob = (color: string) => canvas(96, 96, (g) => {
+export const blob = (color: string) => canvas(96, 96, (g) => {
   const r = g.createRadialGradient(48, 48, 0, 48, 48, 48);
   r.addColorStop(0, "#fff"); r.addColorStop(0.16, color); r.addColorStop(0.24, `${color}66`); r.addColorStop(0.5, `${color}1a`); r.addColorStop(1, `${color}00`);
   g.fillStyle = r; g.fillRect(0, 0, 96, 96);

@@ -29,6 +29,7 @@ import { MarsLanding } from "./marsLanding";
 import { VoyagerTour } from "./voyagerTour";
 import { Docking } from "./docking";
 import { PlanetHunt } from "./planetHunt";
+import { Apophis, Eclipse } from "./bigEvents";
 import { CometLanding } from "./cometLanding";
 import { bindPassport, celebrate, earn, flown, passportHtml, rankOf, type Stamp, STAMPS, stampCount, visitMoon } from "./passport";
 import { clock, day, savedPlace, SKY_NAMES, SkyTonight } from "./skyTonight";
@@ -2412,6 +2413,10 @@ async function main(): Promise<void> {
     $("#sky-line").textContent = `${place.name}. ${names.length ? `Вечером: ${names.join(", ")}` : "Какие планеты видно и где их искать"}${f ? `. МКС ${n && f.from < n.rise ? "в" : `${day(f.from, place)} в`} ${clock(f.from, place)}` : ""}`;
   }
   $("#sky-open").addEventListener("click", openSky);
+  // great events of the coming years
+  const seen = () => award(() => earn(["s-events"]));
+  $("#eclipse-open").addEventListener("click", () => play((host) => new Eclipse(host, savedPlace(guessCity), seen), () => {}));
+  $("#apophis-open").addEventListener("click", () => play((host) => new Apophis(host, savedPlace(guessCity), seen), () => {}));
   tellSky();
 
   /** Buttons with data-launch start these. */

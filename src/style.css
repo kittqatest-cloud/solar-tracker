@@ -495,6 +495,20 @@ body:has(#card:not([hidden])) #scalebar { margin-right: 356px; }
 .g-sky .chips { margin-bottom: 10px; }
 .g-sky .chips .on { background: var(--sun); color: #1a1206; }
 .g-sky p { margin: 0; min-height: 3.9em; }
+.g-event [data-view] { padding: 9px 13px; }
+.g-event [data-view].on { background: var(--sun); color: #1a1206; }
+.g-event output { white-space: nowrap; font-size: 13px; }
+.g-event .run { margin: 10px 0; }
+.g-event .run input { flex: 1; min-width: 0; margin: 0; }
+.g-event .play { padding: 11px; line-height: 0; }
+.g-event .where { margin-bottom: 10px; }
+.g-event .where span { font-size: 13px; color: var(--secondary); }
+.g-event select { flex: 1; }
+.event-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.event-tiles button { display: grid; gap: 3px; padding: 12px 13px; text-align: left; border-radius: 12px; background: linear-gradient(120deg, #10131f, #3a2418); }
+.event-tiles button + button { background: linear-gradient(120deg, #10131f, #1d3140); }
+.event-tiles b { font-weight: 600; line-height: 1.2; }
+.event-tiles span { font-size: 12.5px; font-weight: 400; color: #c9d3e6; }
 .link { padding: 0; background: none; color: var(--earth); text-decoration: underline; font: inherit; }
 .sky-tile { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 10px; padding: 11px 13px; text-align: left; border-radius: 12px; background: linear-gradient(100deg, #17254a, #2b1f45 70%, #5a3038); }
 .sky-tile svg { flex: none; color: #ffd9a0; }

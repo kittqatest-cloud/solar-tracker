@@ -39,6 +39,15 @@ uniform float uCloudsGrey;
 uniform vec3 uSunDir;
 uniform float uAlpha;
 uniform float uLights; // 1: this piece carries city lights instead of the daytime ground
+varying vec3 vDir;
+uniform vec4 uMoon; // the Moon in the globe's own axes, Earth radii; w: 1 while an eclipse is shown
+uniform vec3 uSunL;
+float sunLeft(vec3 p) { // share of the Sun not hidden by the Moon at a point of the ground
+  if (uMoon.w < 0.5) return 1.0;
+  vec3 m = uMoon.xyz - p;
+  float dm = length(m), rm = 0.2724 / dm, rs = 0.0046, d = length(cross(m / dm, uSunL));
+  return 1.0 - 0.995 * pow(clamp((rm + rs - d) / (2.0 * rs), 0.0, 1.0), 1.35);
+}
 varying vec2 vUv;
 varying vec2 vMap;
 varying vec3 vN;
@@ -61,6 +70,7 @@ void main() {
   // air between us and the ground: bluish toward the horizon
   float air = pow(1.0 - nv, 3.5);
   day = mix(day, vec3(0.32, 0.55, 1.0) * lit * 1.05, 0.8 * air + 0.025);
+  day *= sunLeft(vDir);
   vec3 lights = mix(texture2D(uNight, vMap).rgb, map, uLights);
   lights *= 0.1 + smoothstep(0.015, 0.1, lights.r); // keep the lamps, quieten the blue ground tint
   vec3 night = lights * 1.7 * (1.0 - 0.6 * air);
@@ -79,6 +89,14 @@ varying vec2 vUv;
 varying vec3 vN;
 varying vec3 vP;
 varying vec3 vDir;
+uniform vec4 uMoon; // the Moon in the globe's own axes, Earth radii; w: 1 while an eclipse is shown
+uniform vec3 uSunL;
+float sunLeft(vec3 p) { // share of the Sun not hidden by the Moon at a point of the ground
+  if (uMoon.w < 0.5) return 1.0;
+  vec3 m = uMoon.xyz - p;
+  float dm = length(m), rm = 0.2724 / dm, rs = 0.0046, d = length(cross(m / dm, uSunL));
+  return 1.0 - 0.995 * pow(clamp((rm + rs - d) / (2.0 * rs), 0.0, 1.0), 1.35);
+}
 float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float noise(vec3 x) {
   vec3 i = floor(x), f = fract(x);
@@ -105,6 +123,7 @@ void main() {
   vec3 warm = mix(vec3(1.2, 0.72, 0.5), vec3(1.0), smoothstep(0.0, 0.25, l));
   vec3 col = warm * (0.012 + 1.05 * max(l, 0.0)) * (0.8 + 0.25 * a);
   col = mix(col, vec3(0.45, 0.65, 1.0) * max(l, 0.0), 0.6 * pow(1.0 - nv, 4.0));
+  col *= sunLeft(vDir);
   gl_FragColor = vec4(col, a * 0.95);
   #include <colorspace_fragment>
 }`;
@@ -156,6 +175,8 @@ export interface Earth {
   body: THREE.Object3D;
   /** The part that carries the map (turns with the Earth). */
   setSun(dir: THREE.Vector3): void;
+  /** Cast the Moon's shadow: its place and the Sun's direction in the globe's own axes, Earth radii. */
+  setMoon(at: THREE.Vector3, sun: THREE.Vector3): void;
   /** Call once a frame: streams map tiles, fades cloud detail in, keeps the atmosphere thin. */
   update(camera: THREE.PerspectiveCamera, viewHeight: number, now: number): void;
   /** The cloud layer, for the detailed map that loads on approach. */
@@ -174,6 +195,8 @@ export function createEarth(radius: number, tex: (file: string) => THREE.Texture
     uClouds: { value: baseClouds },
     uCloudsGrey: { value: 0 },
     uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+    uMoon: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uSunL: { value: new THREE.Vector3(1, 0, 0) },
   };
   const surface = (map: THREE.Texture | null, rect: THREE.Vector4, transparent: boolean) => new THREE.ShaderMaterial({
     uniforms: { ...shared, uMap: { value: map }, uRect: { value: rect }, uAlpha: { value: 1 }, uLights: { value: 0 } },
@@ -306,6 +329,7 @@ export function createEarth(radius: number, tex: (file: string) => THREE.Texture
   return {
     body, clouds,
     setSun: (d) => { shared.uSunDir.value.copy(d); },
+    setMoon: (at, sun) => { shared.uMoon.value.set(at.x, at.y, at.z, 1); shared.uSunL.value.copy(sun).normalize(); },
     setCloudMap: (t) => {
       shared.uClouds.value = t ?? baseClouds;
       shared.uCloudsGrey.value = t ? 1 : 0;
