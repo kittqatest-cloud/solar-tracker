@@ -30,6 +30,7 @@ import { VoyagerTour } from "./voyagerTour";
 import { Docking } from "./docking";
 import { PlanetHunt } from "./planetHunt";
 import { CometLanding } from "./cometLanding";
+import { bindPassport, celebrate, earn, flown, passportHtml, rankOf, type Stamp, STAMPS, stampCount, visitMoon } from "./passport";
 import { clock, day, savedPlace, SKY_NAMES, SkyTonight } from "./skyTonight";
 import { guessCity, night, passes, sights } from "./skyMath";
 import { TARGETS as STARS } from "./transit";
@@ -799,8 +800,21 @@ async function main(): Promise<void> {
   const viewer = new ModelViewer();
   let cardTimer = 0;
 
+  /** Stamps in the passport; `quiet` for what was done before it existed. */
+  function award(get: () => Stamp[], quiet = false): void {
+    const before = stampCount(), fresh = get();
+    if (!quiet) celebrate(fresh, before);
+    const n = stampCount();
+    $("#pass-rank").textContent = `${rankOf(n).name}. Штампы за миры и миссии`;
+    $("#pass-count").textContent = `${n}/${STAMPS.length}`;
+  }
+
   function select(sel: Selection | null): void {
     state.selection = sel;
+    if (sel?.kind === "planet") award(() => earn([`w-${sel.id}`]));
+    else if (sel?.kind === "sun" || sel?.kind === "moon") award(() => earn([`w-${sel.kind}`]));
+    else if (sel?.kind === "sat") award(() => visitMoon(sel.id));
+    else if (sel?.kind === "probe") award(() => earn(["w-far"]));
     viewer.dispose();
     if (selOrbit) {
       scene.remove(selOrbit);
@@ -1354,7 +1368,10 @@ async function main(): Promise<void> {
     if (compactLayout.matches) openTab(null);
   }
   // what has been achieved, on the mission tiles
+  let scored = false;
   function updateScores(): void {
+    award(() => earn(flown()), !scored);
+    scored = true;
     const n = (k: string) => Number(localStorage.getItem(k) ?? 0);
     const text: Record<string, string> = {
       debris: n("removedTonnes") ? `убрано ${nf(1).format(n("removedTonnes"))} т` : "",
@@ -2257,7 +2274,7 @@ async function main(): Promise<void> {
 
   // ---------- missions ----------
 
-  type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris" | "mars" | "voyager" | "docking" | "hunt" | "comet";
+  type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris" | "mars" | "voyager" | "docking" | "hunt" | "comet" | "passport";
   const missionState = { moonManual: false, rock: "bennu", cleanTarget: 27386, cleanMethod: "arms" as CaptureMethod, hubble: "sm1", hubbleDone: new Set<string>(JSON.parse(localStorage.getItem("hubbleMissions") ?? "[]") as string[]), landing: "" as string, defendTarget: 0, probes: 5, years: 10, comp: false };
   const defendTargets = data.impacts.filter((o) => data.info.pdes.includes(o.des) && o.vis.length && (o.mass || o.diameter)).slice(0, 10);
   // start with a mid-size threat (100-400 m): big ones need too many probes for a first try
@@ -2279,6 +2296,7 @@ async function main(): Promise<void> {
     if (kind === "docking") renderDocking();
     if (kind === "hunt") renderHunt();
     if (kind === "comet") renderComet();
+    if (kind === "passport") { cardBody.innerHTML = passportHtml(); bindPassport(cardBody); }
   }
 
   let satLayerOn = true;
@@ -2379,6 +2397,7 @@ async function main(): Promise<void> {
 
   // ---------- the sky over the user's city ----------
   function openSky(): void {
+    award(() => earn(["s-sky"]));
     let then = () => tellSky();
     play((host) => new SkyTonight(host, data.stars, issOmm, savedPlace(guessCity), (id) => {
       then = () => { tellSky(); document.querySelector<HTMLElement>(`[data-goto="${id}"]`)?.click(); };
