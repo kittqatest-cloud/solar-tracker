@@ -26,6 +26,7 @@ import { MoonLanding, SITES } from "./moonLanding";
 import { AsteroidSample, ROCKS } from "./asteroidSample";
 import { HubbleRepair } from "./hubbleRepair";
 import { MarsLanding } from "./marsLanding";
+import { VoyagerTour } from "./voyagerTour";
 import type { Game, GameHost } from "./stage";
 import {
   AU_KM, dateFromJd, diameterFromH, distance, jdFromDate, K_GAUSS, LD_AU, orbitPath, periodDays,
@@ -1350,6 +1351,7 @@ async function main(): Promise<void> {
       moon: n("moonBest") ? `лучшая посадка: ${nf(1).format(n("moonBest"))} м/с` : "",
       mining: n("sampleGrams") ? `привезено ${nf(0).format(n("sampleGrams"))} г` : "",
       hubble: n("hubbleFixed") ? `починок: ${n("hubbleFixed")} из 5` : "",
+      voyager: n("tourPlanets") ? (n("tourPlanets") > 3 ? "долетел до Нептуна" : `планет пройдено: ${n("tourPlanets")} из 4`) : "",
       mars: localStorage.getItem("marsBest") !== null ? `лучший промах: ${nf(1).format(n("marsBest"))} км` : "",
     };
     document.querySelectorAll<HTMLElement>("[data-score]").forEach((e) => (e.textContent = text[e.dataset.score!] ?? ""));
@@ -2229,7 +2231,7 @@ async function main(): Promise<void> {
 
   // ---------- missions ----------
 
-  type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris" | "mars";
+  type MissionKind = "defend" | "hubble" | "moon" | "mining" | "debris" | "mars" | "voyager";
   const missionState = { moonManual: false, rock: "bennu", cleanTarget: 27386, cleanMethod: "arms" as CaptureMethod, hubble: "sm1", hubbleDone: new Set<string>(JSON.parse(localStorage.getItem("hubbleMissions") ?? "[]") as string[]), landing: "" as string, defendTarget: 0, probes: 5, years: 10, comp: false };
   const defendTargets = data.impacts.filter((o) => data.info.pdes.includes(o.des) && o.vis.length && (o.mass || o.diameter)).slice(0, 10);
   // start with a mid-size threat (100-400 m): big ones need too many probes for a first try
@@ -2247,6 +2249,7 @@ async function main(): Promise<void> {
     if (kind === "mining") renderMining();
     if (kind === "debris") renderDebris();
     if (kind === "mars") renderMars();
+    if (kind === "voyager") renderVoyager();
   }
 
   let satLayerOn = true;
@@ -2351,6 +2354,9 @@ async function main(): Promise<void> {
       const best = localStorage.getItem("marsBest");
       if (best === null || r.missKm < Number(best)) localStorage.setItem("marsBest", r.missKm.toFixed(2));
     }, launchers.mars), () => openMission("mars")),
+    voyager: () => play((host) => new VoyagerTour(host, (n) => {
+      if (n > Number(localStorage.getItem("tourPlanets") ?? 0)) localStorage.setItem("tourPlanets", String(n));
+    }, launchers.voyager), () => openMission("voyager")),
   };
 
   function launchSample(): void {
@@ -2540,6 +2546,19 @@ async function main(): Promise<void> {
     cardBody.innerHTML = html;
   }
 
+  function renderVoyager(): void {
+    let html = `<div class="kind">Миссия · Полёт «Вояджера»</div><h2>К четырём гигантам</h2>`;
+    html += `<p>1977 год. Планеты выстроились так, как бывает раз в 175 лет. Если пролететь мимо Юпитера на верном расстоянии, его притяжение согнёт путь и бросит зонд к Сатурну, оттуда к Урану и к Нептуну.</p>`;
+    html += [
+      ["Наведи", "Джойстиком двигай прицел, пока линия полёта не станет зелёной."],
+      ["Лети", "Планета разгонит зонд сама, без топлива."],
+      ["Сними", "У каждой планеты сделай снимок и узнай, что нашёл настоящий «Вояджер»."],
+    ].map(([a, b], i) => `<div class="comp-row"><span class="step-n">${i + 1}</span><div><b>${a}</b><div class="secondary small">${b}</div></div></div>`).join("");
+    html += `<div class="actions"><button data-launch="voyager">К старту</button><button data-goto-probe="voyager2" class="ghost">Где он сейчас</button></div>`;
+    html += `<p class="secondary small">Положения планет настоящие, на даты полёта. «Вояджер-2» прошёл этот маршрут за 12 лет и до сих пор остаётся единственным аппаратом, побывавшим у Урана и Нептуна.</p>`;
+    cardBody.innerHTML = html;
+  }
+
   function flyToLanding(l: Landing): void {
     missionState.landing = l.id;
     renderMoon();
@@ -2616,6 +2635,12 @@ async function main(): Promise<void> {
     const mm = pick("[data-moon-mode]");
     if (mm) { missionState.moonManual = mm.dataset.moonMode === "1"; renderMoon(); }
     if (pick("[data-moon-go]")) launchMoon();
+    const probe = pick("[data-goto-probe]");
+    if (probe) {
+      const sel: Selection = { kind: "probe", id: probe.dataset.gotoProbe! };
+      select(sel);
+      flyTo(sel);
+    }
     const go = pick("[data-launch]");
     if (go) launchers[go.dataset.launch!]();
     const rk = pick("[data-rock]");
