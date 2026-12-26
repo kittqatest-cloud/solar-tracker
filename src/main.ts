@@ -25,6 +25,8 @@ import { DERELICTS_FALLBACK } from "./derelictsFallback";
 import { MoonLanding, SITES } from "./moonLanding";
 import { AsteroidSample, ROCKS } from "./asteroidSample";
 import { HubbleRepair } from "./hubbleRepair";
+import { startGuide } from "./guide";
+import { Sizes } from "./sizes";
 import { MarsLanding } from "./marsLanding";
 import { VoyagerTour } from "./voyagerTour";
 import { Docking } from "./docking";
@@ -1747,7 +1749,10 @@ async function main(): Promise<void> {
     const h = window.innerHeight;
     let left = 0, right = w, top = 0, bottom = h;
     const dockBox = $("#dock").getBoundingClientRect(), clockBox = $("#clock").getBoundingClientRect();
-    if (flatPhone.matches) left = dockBox.right;
+    const guide = document.getElementById("guide"); // the tour: everything else is put away
+    if (guide && flatPhone.matches) right = guide.getBoundingClientRect().left;
+    else if (guide) bottom = guide.getBoundingClientRect().top;
+    else if (flatPhone.matches) left = dockBox.right;
     else if (compactLayout.matches) {
       top = clockBox.bottom;
       bottom = dockBox.top;
@@ -1755,7 +1760,7 @@ async function main(): Promise<void> {
       left = dockBox.right;
       bottom = clockBox.top;
     }
-    if (!panel.hidden) {
+    if (!panel.hidden && !guide) {
       const r = panel.getBoundingClientRect();
       if (r.right > w - 20) bottom = Math.min(bottom, r.top); // a sheet across the screen
       else left = r.right;
@@ -2413,6 +2418,32 @@ async function main(): Promise<void> {
     $("#sky-line").textContent = `${place.name}. ${names.length ? `Вечером: ${names.join(", ")}` : "Какие планеты видно и где их искать"}${f ? `. МКС ${n && f.from < n.rise ? "в" : `${day(f.from, place)} в`} ${clock(f.from, place)}` : ""}`;
   }
   $("#sky-open").addEventListener("click", openSky);
+  $("#sizes-open").addEventListener("click", () => play((host) => new Sizes(host, () => award(() => earn(["s-sizes"]))), () => {}));
+  // the tour with a narrator
+  $("#tour-open").addEventListener("click", () => {
+    stopCleanup();
+    stopPlayback();
+    $("#btn-now").click();
+    closeMobilePanel();
+    document.body.classList.add("in-tour");
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 0.55;
+    startGuide(document.body, {
+      go: (id) => {
+        if (id === "end") { select(null); flyTo({ kind: "sun" }, 4.2); return; }
+        const sel: Selection = id === "sun" || id === "moon" ? { kind: id } : { kind: "planet", id };
+        select(sel);
+        flyTo(sel);
+      },
+      say: (url) => audio.narrate(url), hush: () => audio.hush(), preload: (url) => audio.preload(url),
+      done: (whole) => {
+        controls.autoRotate = false;
+        document.body.classList.remove("in-tour");
+        select(null);
+        if (whole) award(() => earn(["s-tour"]));
+      },
+    });
+  });
   // great events of the coming years
   const seen = () => award(() => earn(["s-events"]));
   $("#eclipse-open").addEventListener("click", () => play((host) => new Eclipse(host, savedPlace(guessCity), seen), () => {}));

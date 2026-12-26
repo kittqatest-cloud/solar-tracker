@@ -6,3 +6,4 @@ data/MPCORB.DAT.gz
 data/gaia_milky_way.jpg
 data/hd_cache/
 public/_tmp/
+*.part

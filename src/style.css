@@ -509,6 +509,24 @@ body:has(#card:not([hidden])) #scalebar { margin-right: 356px; }
 .event-tiles button + button { background: linear-gradient(120deg, #10131f, #1d3140); }
 .event-tiles b { font-weight: 600; line-height: 1.2; }
 .event-tiles span { font-size: 12.5px; font-weight: 400; color: #c9d3e6; }
+.event-tiles #tour-open { background: linear-gradient(120deg, #101a2b, #2c2350); }
+.event-tiles #sizes-open { background: linear-gradient(120deg, #101a2b, #14403c); }
+.g-sizes h2 { margin: 10px 0 4px; font-size: 32px; }
+.g-sizes p { margin: 0 0 12px; min-height: 2.9em; }
+.sz-list { display: flex; justify-content: space-between; gap: 2px; }
+.sz-list button { flex: 1; display: grid; place-items: center; padding: 5px 0; background: none; border: 0; border-radius: 9px; }
+.sz-list img { width: 24px; height: 24px; opacity: 0.55; }
+.sz-list .on { background: var(--row); }
+.sz-list .on img { opacity: 1; }
+#guide { position: fixed; z-index: 25; left: 50%; bottom: calc(14px + var(--sab)); transform: translateX(-50%); width: min(620px, calc(100% - 24px)); padding: 16px 18px; border-radius: 16px; background: var(--solid); border: 1px solid var(--line); overflow: hidden; }
+#guide h2 { margin: 2px 0 6px; font: 640 30px/1.05 var(--figures); }
+#guide p { margin: 0 0 12px; font-size: 15px; line-height: 1.45; min-height: 5.8em; }
+#guide .actions { display: flex; gap: 8px; margin: 0; }
+#guide .actions button:first-child { margin-right: auto; }
+@media (max-height: 500px) { #guide { left: auto; right: calc(12px + var(--sar)); transform: none; width: min(340px, 46vw); } #guide p { min-height: 0; font-size: 13.5px; } #guide h2 { font-size: 22px; } }
+.gd-bar { position: absolute; inset: 0 0 auto; height: 3px; background: var(--row); }
+.gd-bar i { display: block; height: 100%; background: var(--sun); transition: width 0.6s; }
+.in-tour :is(#dock, #panel, #card, #clock, #hud-bottom, #install-tip, #legend, #legend-open) { display: none !important; }
 .link { padding: 0; background: none; color: var(--earth); text-decoration: underline; font: inherit; }
 .sky-tile { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 10px; padding: 11px 13px; text-align: left; border-radius: 12px; background: linear-gradient(100deg, #17254a, #2b1f45 70%, #5a3038); }
 .sky-tile svg { flex: none; color: #ffd9a0; }

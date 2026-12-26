@@ -340,7 +340,7 @@ export interface PlanetVisual {
 const rgb = (r: number, g: number, b: number) => new THREE.Color(r, g, b);
 
 /** How each planet looks: clouds or rock, colour of its haze, thickness of its air. */
-function globeOptions(id: string): GlobeOptions {
+export function globeOptions(id: string): GlobeOptions {
   switch (id) {
     case "mercury": return { map: tex("mercury.jpg"), tint: rgb(1.12, 1.05, 0.97), saturation: 0.75 };
     case "venus": return {

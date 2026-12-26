@@ -43,7 +43,7 @@ NASA/JPL-Caltech, public domain (via Wikimedia Commons). The quote shown with it
 "Pale Blue Dot" (1994).
 
 ../audio/pale_blue_dot_ru.mp3: the Russian translation of that line, read by a synthetic voice
-(Microsoft Edge neural text-to-speech, ru-RU-DmitryNeural, recorded with the edge-tts tool). It is a
+(as are the tour texts in audio/tour/*.mp3; Microsoft Edge neural text-to-speech, ru-RU-DmitryNeural, recorded with the edge-tts tool). It is a
 generic narrator voice, not an imitation of Carl Sagan.
 
 ## Earth close up

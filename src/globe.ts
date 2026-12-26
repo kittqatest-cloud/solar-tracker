@@ -214,6 +214,7 @@ export interface GlobeOptions {
   haze?: { color: THREE.Color; amount: number };
   air?: { color: THREE.Color; dusk: THREE.Color; height: number; power: number };
   rings?: { inner: number; outer: number; map: THREE.Texture; gain: number }; // planet radii
+  lit?: THREE.Vector3; // a fixed direction to the light instead of the Sun at the origin
   veil?: THREE.Texture; // clouds that hide the ground until the camera comes close
 }
 
@@ -226,9 +227,12 @@ export interface Globe {
 const globes: { update(camera: THREE.PerspectiveCamera, viewHeight: number, time: number): void }[] = [];
 
 /** Call once a frame, after the bodies have been placed (the Sun is at the scene's origin). */
-export function updateGlobes(camera: THREE.PerspectiveCamera, viewHeight: number, time: number): void {
-  for (const g of globes) g.update(camera, viewHeight, time);
+export function updateGlobes(camera: THREE.PerspectiveCamera, viewHeight: number, time: number, from = 0): void {
+  for (let k = from; k < globes.length; k++) globes[k].update(camera, viewHeight, time);
 }
+/** A scene of its own notes how many globes there were and lets go of the later ones when it ends. */
+export const globeCount = () => globes.length;
+export const trimGlobes = (n: number): void => { globes.length = Math.min(globes.length, n); };
 
 /** A lit planet, added to parent (whose +y is the planet's north pole). */
 export function createGlobe(parent: THREE.Object3D, radius: number, o: GlobeOptions): Globe {
@@ -288,7 +292,8 @@ export function createGlobe(parent: THREE.Object3D, radius: number, o: GlobeOpti
   globes.push({
     update(camera, viewHeight, time) {
       parent.getWorldPosition(at);
-      sunDir.value.copy(at).negate().normalize();
+      if (o.lit) sunDir.value.copy(o.lit);
+      else sunDir.value.copy(at).negate().normalize();
       parent.getWorldQuaternion(inv);
       localToWorld.value.setFromMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(inv));
       inv.invert();

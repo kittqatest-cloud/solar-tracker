@@ -24,6 +24,8 @@ export class SpaceAudio {
     this.apply();
   }
 
+  private voice: AudioBufferSourceNode | null = null;
+  private asked = 0;
   private clips = new Map<string, Promise<ArrayBuffer>>();
 
   /** Start downloading a recorded clip early, so it is ready when its moment comes. */
@@ -35,8 +37,10 @@ export class SpaceAudio {
   async narrate(url: string): Promise<void> {
     if (!this.enabled || !this.ctx || !this.master) return;
     this.preload(url);
+    const mine = ++this.asked;
     const data = await this.clips.get(url)!;
     const buffer = await this.ctx.decodeAudioData(data.slice(0));
+    if (mine !== this.asked) return; // stopped or replaced while loading
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
     const gain = this.ctx.createGain();
@@ -46,7 +50,16 @@ export class SpaceAudio {
     await new Promise<void>((done) => {
       src.onended = () => done();
       src.start();
+      this.voice = src;
     });
+    if (this.voice === src) this.voice = null;
+    if (mine === this.asked) this.duck(false);
+  }
+  /** Stop the narrator. */
+  hush(): void {
+    this.asked++;
+    this.voice?.stop();
+    this.voice = null;
     this.duck(false);
   }
 
